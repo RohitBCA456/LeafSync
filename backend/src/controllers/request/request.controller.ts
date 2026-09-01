@@ -270,3 +270,46 @@ export const updateRequestStatus = asyncHandler(
     }
   },
 );
+
+type dailyPayloadRequest = {
+  gross_weight: number;
+  net_weight: number;
+  quality_grade: "FINE" | "FINE_PLUS" | "STANDARD";
+  status: "IN_TRANSIT" | "COLLECTED" | "DELIVERED";
+  pluckingTime: string;
+};
+
+export const dailyPayloadCreator = asyncHandler(
+  async (
+    req: Request<{}, {}, dailyPayloadRequest>,
+    res: Response,
+    next: NextFunction,
+  ): Promise<Response | void> => {
+    const {
+      gross_weight,
+      net_weight,
+      quality_grade = "STANDARD",
+      status,
+      pluckingTime,
+    } = req.body;
+
+    const stg_id = req.user?.userId;
+    const userRole = req.user?.role;
+
+    if (!stg_id || userRole !== "stg") {
+      return next(new ApiError(401, "unathenticated user"));
+    }
+
+    if (
+      !gross_weight ||
+      !net_weight ||
+      !quality_grade ||
+      !status ||
+      !pluckingTime
+    ) {
+      return next(new ApiError(400, "field(s) missing in request Body"));
+    }
+
+    
+  },
+);
