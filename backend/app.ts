@@ -8,6 +8,7 @@ import cookieParser from "cookie-parser";
 import { verificationRouter } from "./src/routers/verification/verification.route.js";
 import { managerVerificationRouter } from "./src/routers/verification/manager.verification.route.js";
 import { requestRouter } from "./src/routers/request/request.route.js";
+import { payloadRouter } from "./src/routers/payload/payload.router.js";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
@@ -29,6 +30,7 @@ app.use("/api/v1/users", userRouter);
 app.use("/api/v1/verification", verificationRouter);
 app.use("/api/v1/manager/verification", managerVerificationRouter);
 app.use("/api/v1/request", requestRouter);
+app.use("/api/v1/payload", payloadRouter);
 
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   const statusCode = err.statusCode || 500;
