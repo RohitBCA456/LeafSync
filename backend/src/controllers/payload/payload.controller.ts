@@ -107,3 +107,58 @@ export const dailyPayloadCreator = asyncHandler(
       );
   },
 );
+
+type updatePayloadStatusRequest = {
+  status: "IN_TRANSIT" | "COLLECTED" | "DELIVERED";
+};
+
+export const updatePayloadStatus = asyncHandler(
+  async (
+    req: Request<{ payloadId?: number }, {}, updatePayloadStatusRequest>,
+    res: Response,
+    next: NextFunction,
+  ): Promise<Response | void> => {
+    const { payloadId } = req.params;
+    const { status } = req.body;
+
+    if (!payloadId || !status) {
+      return next(new ApiError(400, "Payload ID and status are required"));
+    }
+
+    const userId: number = req.user!.userId;
+    const userRole: string = req.user!.role;
+
+    if (!userId || userRole !== "driver") {
+      return next(new ApiError(401, "Unauthorized user"));
+    }
+
+    const updateQuery = await pool.query(
+      `
+      UPDATE daily_leaf_payloads 
+      SET status = $1
+      WHERE payload_id = $2 
+        AND driver_id = (
+          SELECT driver_id 
+          FROM driver 
+          WHERE user_id = $3
+        )
+      RETURNING *;
+      `,
+      [status.toUpperCase(), payloadId, userId],
+    );
+
+    if (updateQuery.rowCount === 0) {
+      return next(new ApiError(404, "Payload not found"));
+    }
+
+    return res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          updateQuery.rows[0],
+          "payload updated successfully",
+        ),
+      );
+  },
+);
