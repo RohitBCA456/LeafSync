@@ -3,6 +3,7 @@ import { asyncHandler } from "../../utilities/asyncHandler.util.js";
 import { ApiError } from "../../utilities/ApiError.util.js";
 import { pool } from "../../config/db.config.js";
 import { ApiResponse } from "../../utilities/ApiResponse.js";
+import { role } from "../../types/auth.type.js";
 
 type dailyPayloadRequest = {
   gross_weight: number;
@@ -27,7 +28,7 @@ export const dailyPayloadCreator = asyncHandler(
     } = req.body;
 
     const userId = req.user?.userId;
-    const userRole = req.user?.role;
+    const userRole = req.user?.role as role;
 
     if (!userId || userRole !== "stg") {
       return next(new ApiError(401, "unathenticated user"));
@@ -126,7 +127,7 @@ export const updatePayloadStatus = asyncHandler(
     }
 
     const userId: number = req.user!.userId;
-    const userRole: string = req.user!.role;
+    const userRole = req.user!.role as role;
 
     if (!userId || userRole !== "driver") {
       return next(new ApiError(401, "Unauthorized user"));
@@ -158,6 +159,49 @@ export const updatePayloadStatus = asyncHandler(
           200,
           updateQuery.rows[0],
           "payload updated successfully",
+        ),
+      );
+  },
+);
+
+export const getPayloadVerifiedByDriver = asyncHandler(
+  async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<Response | void> => {
+    const userId: number = req.user!.userId;
+    const userRole = req.user!.role as role;
+    const { payloadId } = req.params;
+
+    if (!userId || userRole !== "driver") {
+      return next(new ApiError(401, "Unauthorized user"));
+    }
+
+    const payloadQuery = await pool.query(
+      `
+        UPDATE daily_leaf_payloads
+        SET verified_by_driver = TRUE
+        WHERE driver_id = (
+          SELECT driver_id
+          FROM driver
+          WHERE user_id = $2) AND payload_id = $1
+        RETURNING *;
+      `,
+      [payloadId, userId],
+    );
+
+    if (payloadQuery.rowCount === 0) {
+      return next(new ApiError(404, "No payloads found for this driver"));
+    }
+
+    return res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          payloadQuery.rows[0],
+          "payload verified by driver successfully",
         ),
       );
   },
