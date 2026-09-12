@@ -9,6 +9,7 @@ import { verificationRouter } from "./src/routers/verification/verification.rout
 import { managerVerificationRouter } from "./src/routers/verification/manager.verification.route.js";
 import { requestRouter } from "./src/routers/request/request.route.js";
 import { payloadRouter } from "./src/routers/payload/payload.router.js";
+import { logisticRouter } from "./src/routers/logistic/logistic.router.js";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
@@ -31,6 +32,7 @@ app.use("/api/v1/verification", verificationRouter);
 app.use("/api/v1/manager/verification", managerVerificationRouter);
 app.use("/api/v1/request", requestRouter);
 app.use("/api/v1/payload", payloadRouter);
+app.use("/api/v1/logistic", logisticRouter);
 
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   const statusCode = err.statusCode || 500;

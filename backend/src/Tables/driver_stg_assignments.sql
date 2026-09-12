@@ -1,3 +1,5 @@
+
+
 CREATE TABLE IF NOT EXISTS driver_stg_assignments (
     assignment_id SERIAL PRIMARY KEY,
     driver_id INT NOT NULL REFERENCES driver(driver_id) ON DELETE CASCADE,
