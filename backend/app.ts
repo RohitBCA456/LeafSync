@@ -10,10 +10,14 @@ import { managerVerificationRouter } from "./src/routers/verification/manager.ve
 import { requestRouter } from "./src/routers/request/request.route.js";
 import { payloadRouter } from "./src/routers/payload/payload.router.js";
 import { logisticRouter } from "./src/routers/logistic/logistic.router.js";
+import http from "http";
+import { Server } from "socket.io";
 
 dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
 const app = express();
+const server = http.createServer(app);
+const io = new Server(server);
 
 const corsOptions: CustomCorsOptions = {
   origin: process.env.ORIGIN ?? "http://localhost:5500",
@@ -45,4 +49,4 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   });
 });
 
-export { app };
+export { app, io };

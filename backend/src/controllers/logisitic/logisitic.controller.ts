@@ -7,66 +7,7 @@ import { ApiResponse } from "../../utilities/ApiResponse.js";
 import { asyncHandler } from "../../utilities/asyncHandler.util.js";
 import { Request, Response, NextFunction } from "express";
 
-// export const fetchAllAllocatedStgs = asyncHandler(
-//   async (
-//     req: Request,
-//     res: Response,
-//     next: NextFunction,
-//   ): Promise<Response | void> => {
-//     const userId: number = req.user!.userId;
-//     const userRole = req.user!.role as role;
-
-//     if (!userId || userRole !== "driver") {
-//       return next(new ApiError(401, "unathenticated user"));
-//     }
-
-//     const key = `allocated_stgs:${userId}`;
-//     const cacheData = await redisClient.get(key);
-
-//     if (cacheData) {
-//       const parsed = JSON.parse(cacheData);
-//       return res
-//         .status(200)
-//         .json(new ApiResponse(200, "list of all allocated stgs", parsed));
-//     }
-
-//     const fetchQuery = await pool.query(
-//       `
-//             SELECT
-//                 s.stg_id,
-//                 s.user_id AS stg_user_id,
-//                 u.name AS stg_name,
-//                 ST_X(u.location::geometry)::FLOAT AS longitude,
-//                 ST_Y(u.location::geometry)::FLOAT AS latitude
-//             FROM driver_stg_assignments dsa
-//             JOIN driver d ON dsa.driver_id = d.driver_id
-//             JOIN stg s ON dsa.stg_id = s.stg_id
-//             JOIN users u ON s.user_id = u.user_id
-//             WHERE d.user_id = $1
-//                 AND dsa.status = 'ACTIVE';
-//         `,
-//       [userId],
-//     );
-
-//     if (fetchQuery.rowCount === 0) {
-//       return next(new ApiError(404, "no stgs are assigned to this driver"));
-//     }
-
-//     const stgsArray: any[] = fetchQuery.rows;
-
-//     await redisClient.set(key, JSON.stringify(stgsArray), { EX: 3400 });
-
-//     return res
-//       .status(200)
-//       .json(
-//         new ApiResponse(
-//           200,
-//           "list of all allocated stgs",
-//           JSON.stringify(stgsArray),
-//         ),
-//       );
-//   },
-// );
+const ROUTE_CACHE_TTL = 3600;
 
 export const updateDsaStatus = asyncHandler(
   async (
@@ -159,10 +100,30 @@ export const getOptmizedRoute = asyncHandler(
     next: NextFunction,
   ): Promise<Response | void> => {
     const userId = req.user?.userId;
-    const userRole = req.user?.role as role;
+    const userRole = req.user?.role;
 
     if (!userId || userRole !== "driver") {
       return next(new ApiError(401, "Unauthenticated user or invalid role"));
+    }
+
+    const cacheKey = `driver:route:${userId}`;
+
+    try {
+      const cachedRoute = await redisClient.get(cacheKey);
+
+      if (cachedRoute) {
+        return res
+          .status(200)
+          .json(
+            new ApiResponse(
+              200,
+              JSON.parse(cachedRoute),
+              "Optimized driver route retrieved successfully (from cache)",
+            ),
+          );
+      }
+    } catch (error) {
+      console.error("Redis Cache Read Error:", error);
     }
 
     const dataQuery = await pool.query(
@@ -196,6 +157,7 @@ export const getOptmizedRoute = asyncHandler(
     }
 
     const rows = dataQuery.rows;
+    const driverId = rows[0].driver_id;
 
     const driver_location = {
       longitude: rows[0].driver_lng,
@@ -225,15 +187,105 @@ export const getOptmizedRoute = asyncHandler(
       manager_location,
     );
 
-    return res.status(200).json(
-      new ApiResponse(
-        200,
-        {
-          allocatedStgs: stgsList,
-          optimizedRoute,
-        },
-        "Optimized driver route retrieved successfully",
-      ),
+    const responseData = {
+      allocatedStgs: stgsList,
+      optimizedRoute,
+    };
+
+    await pool.query(
+      `
+      INSERT INTO driver_routes (
+        driver_id, 
+        waypoint_order, 
+        geometry, 
+        distance_meters, 
+        duration_seconds, 
+        updated_at
+      )
+      VALUES ($1, $2::jsonb, $3::jsonb, $4, $5, NOW())
+      ON CONFLICT (driver_id) 
+      DO UPDATE SET
+        waypoint_order = EXCLUDED.waypoint_order,
+        geometry = EXCLUDED.geometry,
+        distance_meters = EXCLUDED.distance_meters,
+        duration_seconds = EXCLUDED.duration_seconds,
+        updated_at = NOW();
+      `,
+      [
+        driverId,
+        JSON.stringify(optimizedRoute.waypointOrder),
+        JSON.stringify(optimizedRoute.geometry),
+        optimizedRoute.distanceMeters,
+        optimizedRoute.durationSeconds,
+      ],
     );
+
+    try {
+      await redisClient.set(cacheKey, JSON.stringify(responseData), {
+        EX: ROUTE_CACHE_TTL,
+      });
+    } catch (error) {
+      console.error("Redis Cache Write Error:", error);
+    }
+
+    return res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          responseData,
+          "Optimized driver route retrieved successfully",
+        ),
+      );
+  },
+);
+
+export const getUnifiedDocs = asyncHandler(
+  async (req: Request, res: Response, next: NextFunction) => {
+    const userId = req.user!.userId;
+    const userRole = req.user!.role as role;
+
+    if (!userId || userRole !== "manager") {
+      return next(
+        new ApiError(401, "user is not authenticated or not a manager"),
+      );
+    }
+
+    const managerIdQuery = await pool.query(
+      `
+        SELECT manager_id FROM 
+        manager
+        WHERE user_id = $1
+      `,
+      [userId],
+    );
+
+    const manager_id = managerIdQuery.rows[0].manager_id;
+
+    const unifiedDocsQuery = await pool.query(
+      `
+       SELECT u.name, u.email, u.ph_number, s.stg_id, u.role
+   FROM daily_leaf_payloads dlp
+    JOIN stg s ON dlp.stg_id = s.stg_id
+    JOIN users u ON s.user_id = u.user_id
+   WHERE dlp.manager_id = $1 
+      AND dlp.status = 'COLLECTED';
+      `,
+      [manager_id],
+    );
+
+    if (unifiedDocsQuery.rowCount === 0) {
+      return next(new ApiError(404, "no valid docs found"));
+    }
+
+    return res
+      .status(200)
+      .json(
+        new ApiResponse(
+          200,
+          unifiedDocsQuery.rows,
+          "successfully fetched all the payloads under the mamager",
+        ),
+      );
   },
 );
