@@ -262,30 +262,50 @@ export const getUnifiedDocs = asyncHandler(
 
     const manager_id = managerIdQuery.rows[0].manager_id;
 
-    const unifiedDocsQuery = await pool.query(
-      `
+    const key = `manager:${manager_id}:unifiedDocs`;
+
+    const cachedDocs = await redisClient.get(key);
+
+    if (cachedDocs) {
+      return res
+        .status(200)
+        .json(
+          new ApiResponse(
+            200,
+            JSON.parse(cachedDocs),
+            "successfully fetched all the payloads under the manager (from cache)",
+          ),
+        );
+    } else {
+      const unifiedDocsQuery = await pool.query(
+        `
        SELECT u.name, u.email, u.ph_number, s.stg_id, u.role
-   FROM daily_leaf_payloads dlp
-    JOIN stg s ON dlp.stg_id = s.stg_id
-    JOIN users u ON s.user_id = u.user_id
-   WHERE dlp.manager_id = $1 
-      AND dlp.status = 'COLLECTED';
+        FROM daily_leaf_payloads dlp
+      JOIN stg s ON dlp.stg_id = s.stg_id
+      JOIN users u ON s.user_id = u.user_id
+        WHERE dlp.manager_id = $1 
+          AND dlp.status = 'COLLECTED';
       `,
-      [manager_id],
-    );
-
-    if (unifiedDocsQuery.rowCount === 0) {
-      return next(new ApiError(404, "no valid docs found"));
-    }
-
-    return res
-      .status(200)
-      .json(
-        new ApiResponse(
-          200,
-          unifiedDocsQuery.rows,
-          "successfully fetched all the payloads under the mamager",
-        ),
+        [manager_id],
       );
+
+      if (unifiedDocsQuery.rowCount === 0) {
+        return next(new ApiError(404, "no valid docs found"));
+      }
+
+      await redisClient.set(key, JSON.stringify(unifiedDocsQuery.rows), {
+        EX: ROUTE_CACHE_TTL,
+      });
+
+      return res
+        .status(200)
+        .json(
+          new ApiResponse(
+            200,
+            unifiedDocsQuery.rows,
+            "successfully fetched all the payloads under the mamager",
+          ),
+        );
+    }
   },
 );

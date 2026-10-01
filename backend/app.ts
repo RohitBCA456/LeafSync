@@ -17,7 +17,13 @@ dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, {
+  cors: {
+    origin: process.env.ORIGIN ?? "http://localhost:5500",
+    methods: ["GET", "POST"],
+    credentials: true,
+  },
+});
 
 const corsOptions: CustomCorsOptions = {
   origin: process.env.ORIGIN ?? "http://localhost:5500",
@@ -49,4 +55,4 @@ app.use((err: any, req: Request, res: Response, next: NextFunction) => {
   });
 });
 
-export { app, io };
+export { app, server, io };

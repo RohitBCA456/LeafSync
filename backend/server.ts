@@ -1,6 +1,6 @@
-import { app } from "./app.js";
 import { pool } from "./src/config/db.config.js";
 import { connectRedis } from "./src/config/redis.config.js";
+import { server } from "./app.js";
 
 const PORT: number = 5000;
 
@@ -12,7 +12,7 @@ async function startServer() {
 
     await connectRedis();
 
-    const server = app.listen(PORT, () => {
+    server.listen(PORT, () => {
       console.log(`Server is listening on port: ${PORT}`);
     });
 

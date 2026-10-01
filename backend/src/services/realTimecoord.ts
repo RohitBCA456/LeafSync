@@ -1,4 +1,3 @@
-import { Socket } from "socket.io";
 import { io } from "../../app.js";
 import { redisClient } from "../config/redis.config.js";
 
@@ -30,5 +29,9 @@ io.on("connect", (socket) => {
       longitude,
       timestamp: Date.now(),
     });
+  });
+
+  socket.on("disconnect", () => {
+    console.log(`User disconnected: ${socket.id}`);
   });
 });
