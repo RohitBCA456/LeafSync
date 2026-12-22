@@ -121,13 +121,13 @@ export const updatePayloadStatus = asyncHandler(
     const updateQuery = await pool.query(
       `
       UPDATE daily_leaf_payloads
-      SET status = $1,
-          gross_weight = CASE WHEN $1 = 'COLLECTED' THEN driver_gross_weight ELSE gross_weight END,
-          net_weight = CASE WHEN $1 = 'COLLECTED' THEN driver_net_weight ELSE net_weight END
+      SET status = $1::status,
+          gross_weight = CASE WHEN $1::status = 'COLLECTED' THEN driver_gross_weight ELSE gross_weight END,
+          net_weight = CASE WHEN $1::status = 'COLLECTED' THEN driver_net_weight ELSE net_weight END
       WHERE payload_id = $2
         AND status = $4
         AND driver_id = (SELECT driver_id FROM driver WHERE user_id = $3)
-        AND ($1 <> 'COLLECTED' OR (
+        AND ($1::status <> 'COLLECTED' OR (
           verified_by_driver = TRUE
           AND driver_gross_weight IS NOT NULL
           AND driver_net_weight IS NOT NULL
