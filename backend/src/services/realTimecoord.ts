@@ -7,9 +7,12 @@ import { locationSchema, tripSchema } from "../validation/schemas.js";
 
 // A token from handshake.auth.token, or the signed accessToken cookie
 const readToken = (socket: Socket): string | undefined => {
-  if (typeof socket.handshake.auth?.token === "string") return socket.handshake.auth.token;
+  if (typeof socket.handshake.auth?.token === "string")
+    return socket.handshake.auth.token;
 
-  const match = socket.handshake.headers.cookie?.match(/(?:^|;\s*)accessToken=([^;]+)/);
+  const match = socket.handshake.headers.cookie?.match(
+    /(?:^|;\s*)accessToken=([^;]+)/,
+  );
   if (!match?.[1]) return undefined;
 
   const value = cookieParser.signedCookie(
@@ -20,7 +23,10 @@ const readToken = (socket: Socket): string | undefined => {
 };
 
 // A trip is identified by the driver_id of the driver making it
-const canWatch = async (user: TokenPayload, driverId: number): Promise<boolean> => {
+const canWatch = async (
+  user: TokenPayload,
+  driverId: number,
+): Promise<boolean> => {
   const queries = {
     driver: `SELECT 1 FROM driver WHERE driver_id = $1 AND user_id = $2;`,
     manager: `SELECT 1 FROM driver d JOIN manager m ON m.manager_id = d.requested_garden_manager_id
@@ -51,7 +57,9 @@ export const registerRealtime = (io: Server) => {
       try {
         const parsed = tripSchema.safeParse(data);
         if (!parsed.success || !(await canWatch(user, parsed.data.tripId))) {
-          socket.emit("trip:error", { message: "Not allowed to join this trip" });
+          socket.emit("trip:error", {
+            message: "Not allowed to join this trip",
+          });
           return;
         }
         await socket.join(`trip:${parsed.data.tripId}`);
@@ -67,9 +75,10 @@ export const registerRealtime = (io: Server) => {
         if (user.role !== "driver" || !parsed.success) return;
 
         // The driver's identity comes from the token, never from the message
-        const result = await pool.query(`SELECT driver_id FROM driver WHERE user_id = $1;`, [
-          user.userId,
-        ]);
+        const result = await pool.query(
+          `SELECT driver_id FROM driver WHERE user_id = $1;`,
+          [user.userId],
+        );
         const driverId: number | undefined = result.rows[0]?.driver_id;
         if (!driverId) return;
 
@@ -91,7 +100,12 @@ export const registerRealtime = (io: Server) => {
         const room = `trip:${driverId}`;
         for (const watcher of await io.in(room).fetchSockets()) {
           if (await canWatch(watcher.data.user, driverId)) {
-            watcher.emit("driver:location_updated", { driverId, latitude, longitude, timestamp });
+            watcher.emit("driver:location_updated", {
+              driverId,
+              latitude,
+              longitude,
+              timestamp,
+            });
           } else {
             watcher.leave(room);
           }

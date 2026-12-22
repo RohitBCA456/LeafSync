@@ -1,7 +1,8 @@
 -- Run on an empty database: npm run db:schema
-BEGIN;
+-- Prerequisite (run once as postgres superuser):
+--   CREATE EXTENSION IF NOT EXISTS postgis;
 
-CREATE EXTENSION IF NOT EXISTS postgis;
+BEGIN;
 
 CREATE TYPE verification_doc_type_enum AS ENUM ('AADHAAR', 'PAN', 'DRIVING_LICENSE');
 CREATE TYPE doc_verification_status_enum AS ENUM ('PENDING', 'VERIFIED', 'REJECTED');
@@ -96,7 +97,7 @@ CREATE TABLE daily_leaf_payloads (
   verified_by_driver BOOLEAN NOT NULL DEFAULT FALSE,
   driver_gross_weight NUMERIC(8, 2),
   driver_net_weight NUMERIC(8, 2),
-  CHECK (
+  CONSTRAINT daily_leaf_payloads_driver_weight_check CHECK (
     (driver_gross_weight IS NULL AND driver_net_weight IS NULL) OR
     (driver_gross_weight > 0 AND driver_net_weight > 0 AND driver_net_weight <= driver_gross_weight)
   )
