@@ -1,4 +1,6 @@
 import axios from "axios";
+import { XMLParser } from "fast-xml-parser";
+import { PDFParse } from "pdf-parse";
 import { VerificationDocType } from "../types/auth.type.js";
 
 const BASE_URL = process.env.SANDBOX_BASE_URL || "https://api.sandbox.co.in";
@@ -129,10 +131,57 @@ export const fetchDigiLockerDocument = async (
     const mimeType =
       selectedFile.metadata?.ContentType ||
       (selectedFile.url.includes(".pdf") ? "application/pdf" : "application/xml");
+    const buffer = Buffer.from(fileResponse.data);
+    const findNamedValue = (value: unknown): string | undefined => {
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          const found = findNamedValue(item);
+          if (found) return found;
+        }
+      } else if (value && typeof value === "object") {
+        const entries = Object.entries(value as Record<string, unknown>);
+        for (const [key, item] of entries) {
+          if (
+            /^(?:@_)?(?:name|full_?name|holder_?name|name_?as_?per_?document)$/i.test(key) &&
+            typeof item === "string" &&
+            item.trim()
+          ) {
+            return item.trim();
+          }
+        }
+        for (const [, item] of entries) {
+          const found = findNamedValue(item);
+          if (found) return found;
+        }
+      }
+      return undefined;
+    };
+
+    let documentName: string | undefined;
+    if (mimeType.toLowerCase().includes("xml")) {
+      const parsed = new XMLParser({
+        ignoreAttributes: false,
+        attributeNamePrefix: "@_",
+      }).parse(buffer.toString("utf8"));
+      documentName = findNamedValue(parsed);
+    }
+    if (!documentName && mimeType.toLowerCase().includes("pdf")) {
+      const parser = new PDFParse({ data: buffer });
+      try {
+        const { text } = await parser.getText();
+        const nameMatch = text.match(
+          /(?:^|\n)\s*(?:name(?:\s+of\s+(?:the\s+)?(?:holder|applicant))?|holder\s+name)\s*[:\-]?\s*([^\n]+)/i,
+        );
+        documentName = nameMatch?.[1]?.trim();
+      } finally {
+        await parser.destroy();
+      }
+    }
 
     return {
-      buffer: Buffer.from(fileResponse.data),
+      buffer,
       mimeType,
+      documentName,
     };
   } catch (error: any) {
     if (error.response?.data) {

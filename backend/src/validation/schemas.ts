@@ -62,6 +62,12 @@ export const payloadSchema = z
 export const payloadStatusSchema = z.object({
   status: z.preprocess(upper, z.enum(["COLLECTED", "DELIVERED"])),
 });
+export const driverPayloadWeightSchema = z
+  .object({ gross_weight: weight, net_weight: weight })
+  .refine((v) => v.net_weight <= v.gross_weight, {
+    message: "net_weight cannot exceed gross_weight",
+    path: ["net_weight"],
+  });
 export const payloadParamsSchema = z.object({ payloadId: id });
 export const stgParamsSchema = z.object({ stgId: id });
 export const createRequestSchema = z.object({ managerId: id });

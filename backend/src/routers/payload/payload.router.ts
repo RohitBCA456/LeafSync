@@ -2,7 +2,7 @@ import { Router } from "express";
 import { verifyJWT } from "../../middlewares/auth.middleware.js";
 import {
   dailyPayloadCreator,
-  getPayloadVerifiedByDriver,
+  confirmPayloadWeight,
   updatePayloadStatus,
 } from "../../controllers/payload/payload.controller.js";
 
@@ -14,7 +14,7 @@ router
   .patch(verifyJWT, updatePayloadStatus);
 
 router
-  .route("/get-payload-verified-by-driver/:payloadId")
-  .get(verifyJWT, getPayloadVerifiedByDriver);
+  .route("/confirm-payload-weight/:payloadId")
+  .patch(verifyJWT, confirmPayloadWeight);
 
 export { router as payloadRouter };

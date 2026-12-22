@@ -17,8 +17,6 @@ export const sendOtpEmail = async (email: string): Promise<boolean> => {
   try {
     await redisClient.set(redisKey, otp, { EX: OTP_EXPIRY_SECONDS });
 
-    await redisClient.del(`otp_attempts:${cleanEmail}`);
-
     const { error } = await resend.emails.send({
       from: "LeafSync <onboarding@resend.dev>",
       to: [cleanEmail],

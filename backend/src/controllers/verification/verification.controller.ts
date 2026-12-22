@@ -87,6 +87,7 @@ export const initiateAuth = asyncHandler(
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+      signed: true,
       maxAge: SESSION_TTL * 1000,
     });
 
@@ -100,14 +101,19 @@ export const handleCallback = asyncHandler(
     res: Response,
     next: NextFunction,
   ): Promise<Response | void> => {
-    const sessionId =
-      (req.query.session_id as string) ||
-      (req.query.state as string) ||
-      req.cookies?.digilocker_session_id;
+    const callbackSessionId =
+      (req.query.session_id as string) || (req.query.state as string);
+    const signedSessionId = req.signedCookies?.digilocker_session_id;
+    const sessionId = callbackSessionId || signedSessionId;
 
-    if (!sessionId || typeof sessionId !== "string") {
+    if (
+      !sessionId ||
+      typeof sessionId !== "string" ||
+      typeof signedSessionId !== "string" ||
+      signedSessionId !== sessionId
+    ) {
       return next(
-        new ApiError(400, "Session ID or state missing from callback request."),
+        new ApiError(401, "DigiLocker callback does not match the initiating browser."),
       );
     }
 
@@ -175,11 +181,35 @@ export const handleCallback = asyncHandler(
       );
     }
 
-    const { buffer, mimeType } = await fetchDigiLockerDocument(
+    const { buffer, mimeType, documentName } = await fetchDigiLockerDocument(
       accessToken,
       sessionId,
       docType,
     );
+
+    const accountResult = await pool.query(
+      `SELECT name FROM users WHERE user_id = $1;`,
+      [userId],
+    );
+    const accountName = accountResult.rows[0]?.name;
+    const normalizeName = (name: string): string =>
+      name
+        .normalize("NFKD")
+        .replace(/\p{M}/gu, "")
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}]+/gu, " ")
+        .trim();
+
+    if (
+      !accountName ||
+      !documentName ||
+      normalizeName(accountName) !== normalizeName(documentName)
+    ) {
+      await redisClient.del(redisKey);
+      return next(
+        new ApiError(422, "Document name could not be verified against the account name."),
+      );
+    }
 
     if (!mimeType || typeof mimeType !== "string") {
       return next(
@@ -221,6 +251,7 @@ export const handleCallback = asyncHandler(
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: process.env.NODE_ENV === "production" ? "none" : "lax",
+      signed: true,
     });
 
     const record = result.rows[0];

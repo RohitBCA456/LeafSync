@@ -93,7 +93,13 @@ CREATE TABLE daily_leaf_payloads (
   plucking_time TIMESTAMP NOT NULL,
   collected_at TIMESTAMP NOT NULL,
   status status NOT NULL DEFAULT 'IN_TRANSIT',
-  verified_by_driver BOOLEAN NOT NULL DEFAULT FALSE
+  verified_by_driver BOOLEAN NOT NULL DEFAULT FALSE,
+  driver_gross_weight NUMERIC(8, 2),
+  driver_net_weight NUMERIC(8, 2),
+  CHECK (
+    (driver_gross_weight IS NULL AND driver_net_weight IS NULL) OR
+    (driver_gross_weight > 0 AND driver_net_weight > 0 AND driver_net_weight <= driver_gross_weight)
+  )
 );
 
 COMMIT;

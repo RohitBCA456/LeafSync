@@ -9,6 +9,7 @@ import {
   payloadParamsSchema,
   payloadSchema,
   payloadStatusSchema,
+  driverPayloadWeightSchema,
 } from "../../validation/schemas.js";
 import { clearUnifiedDocs } from "../../services/cache.service.js";
 
@@ -120,10 +121,17 @@ export const updatePayloadStatus = asyncHandler(
     const updateQuery = await pool.query(
       `
       UPDATE daily_leaf_payloads
-      SET status = $1
+      SET status = $1,
+          gross_weight = CASE WHEN $1 = 'COLLECTED' THEN driver_gross_weight ELSE gross_weight END,
+          net_weight = CASE WHEN $1 = 'COLLECTED' THEN driver_net_weight ELSE net_weight END
       WHERE payload_id = $2
         AND status = $4
         AND driver_id = (SELECT driver_id FROM driver WHERE user_id = $3)
+        AND ($1 <> 'COLLECTED' OR (
+          verified_by_driver = TRUE
+          AND driver_gross_weight IS NOT NULL
+          AND driver_net_weight IS NOT NULL
+        ))
       RETURNING *;
       `,
       [status, payloadId, userId, PREVIOUS_STATUS[status]],
@@ -143,7 +151,7 @@ export const updatePayloadStatus = asyncHandler(
   },
 );
 
-export const getPayloadVerifiedByDriver = asyncHandler(
+export const confirmPayloadWeight = asyncHandler(
   async (
     req: Request,
     res: Response,
@@ -156,18 +164,25 @@ export const getPayloadVerifiedByDriver = asyncHandler(
     }
 
     const { payloadId } = parse(payloadParamsSchema, req.params);
+    const { gross_weight, net_weight } = parse(
+      driverPayloadWeightSchema,
+      req.body,
+    );
 
     const payloadQuery = await pool.query(
       `
         UPDATE daily_leaf_payloads
-        SET verified_by_driver = TRUE
+        SET driver_gross_weight = $2,
+            driver_net_weight = $3,
+            verified_by_driver = TRUE
         WHERE driver_id = (
           SELECT driver_id
           FROM driver
-          WHERE user_id = $2) AND payload_id = $1
+          WHERE user_id = $4) AND payload_id = $1
+          AND status = 'IN_TRANSIT'
         RETURNING *;
       `,
-      [payloadId, userId],
+      [payloadId, gross_weight, net_weight, userId],
     );
 
     if (payloadQuery.rowCount === 0) {
@@ -180,7 +195,7 @@ export const getPayloadVerifiedByDriver = asyncHandler(
         new ApiResponse(
           200,
           payloadQuery.rows[0],
-          "payload verified by driver successfully",
+          "driver weight recorded successfully",
         ),
       );
   },

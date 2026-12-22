@@ -11,6 +11,7 @@ import { payloadRouter } from "./src/routers/payload/payload.router.js";
 import { logisticRouter } from "./src/routers/logistic/logistic.router.js";
 import http from "http";
 import { Server } from "socket.io";
+import { enforceSameOrigin } from "./src/middlewares/csrf.middleware.js";
 
 const app = express();
 const server = http.createServer(app);
@@ -33,6 +34,7 @@ app.use(cors(corsOptions));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 app.use(cookieParser(process.env.COOKIE_SECRET));
+app.use(enforceSameOrigin);
 
 app.use("/api/v1/users", userRouter);
 app.use("/api/v1/verification", verificationRouter);
