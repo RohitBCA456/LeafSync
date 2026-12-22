@@ -1,9 +1,8 @@
+import "./src/config/env.js";
 import express, { NextFunction, Request, Response } from "express";
 import cors from "cors";
-import dotenv from "dotenv";
 import { CustomCorsOptions } from "./src/types/app.type.js";
 import { userRouter } from "./src/routers/auth/users.auth.route.js";
-import path from "path";
 import cookieParser from "cookie-parser";
 import { verificationRouter } from "./src/routers/verification/verification.route.js";
 import { managerVerificationRouter } from "./src/routers/verification/manager.verification.route.js";
@@ -12,8 +11,6 @@ import { payloadRouter } from "./src/routers/payload/payload.router.js";
 import { logisticRouter } from "./src/routers/logistic/logistic.router.js";
 import http from "http";
 import { Server } from "socket.io";
-
-dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 
 const app = express();
 const server = http.createServer(app);
@@ -45,13 +42,16 @@ app.use("/api/v1/payload", payloadRouter);
 app.use("/api/v1/logistic", logisticRouter);
 
 app.use((err: any, req: Request, res: Response, next: NextFunction) => {
-  const statusCode = err.statusCode || 500;
+  // body-parser and multer errors are the client's fault
+  const statusCode = err.statusCode || (err.name === "MulterError" ? 400 : 500);
+
+  if (statusCode >= 500) console.error(err);
 
   res.status(statusCode).json({
     statusCode,
     success: false,
-    message: err.message || "Internal Server Error",
-    errors: err.errors || [],
+    message: statusCode >= 500 ? "Internal Server Error" : err.message,
+    errors: statusCode >= 500 ? [] : err.errors || [],
   });
 });
 

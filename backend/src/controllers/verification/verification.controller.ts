@@ -34,6 +34,10 @@ export const initiateAuth = asyncHandler(
     const userRole = req.user?.role as role;
     const userId = req.user!.userId;
 
+    if (userRole !== "driver" && userRole !== "stg") {
+      return next(new ApiError(403, "Only drivers and STGs can verify through DigiLocker"));
+    }
+
     const tableName = userRole.toLowerCase() === "driver" ? "driver" : "stg";
 
     const existingCheck = await pool.query(
@@ -195,7 +199,7 @@ export const handleCallback = asyncHandler(
           verification_doc_url, 
           doc_verification_status
         )
-        VALUES ($1, $2, $3, true, 'VERIFIED')
+        VALUES ($1, $2, $3, 'VERIFIED')
         ON CONFLICT (user_id)
         DO UPDATE SET
             verification_doc_type = EXCLUDED.verification_doc_type,

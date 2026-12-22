@@ -7,6 +7,6 @@ const router = Router();
 
 router
   .route("/verify-manager")
-  .post(upload.single("doc"), verifyJWT, uploadVerificationDoc);
+  .post(verifyJWT, upload.single("doc"), uploadVerificationDoc);
 
 export { router as managerVerificationRouter };

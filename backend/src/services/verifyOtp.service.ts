@@ -1,18 +1,22 @@
 import { redisClient } from "../config/redis.config.js";
 
-export const verifyOtpCode = async (
-  email: string,
-  inputOtp: string,
-): Promise<boolean> => {
-  const cleanEmail = email.trim().toLowerCase();
-  const redisKey = `otp:${cleanEmail}`;
+const MAX_ATTEMPTS = 5;
 
-  const storedOtp = await redisClient.get(redisKey);
+export const verifyOtpCode = async (email: string, inputOtp: string): Promise<boolean> => {
+  const key = `otp:${email}`;
+  const attemptsKey = `otp_attempts:${email}`;
 
-  if (!storedOtp || storedOtp !== inputOtp.trim()) {
+  const attempts = await redisClient.incr(attemptsKey);
+  if (attempts === 1) await redisClient.expire(attemptsKey, 600);
+  if (attempts > MAX_ATTEMPTS) {
+    await redisClient.del(key);
     return false;
   }
 
-  await redisClient.del(redisKey);
-  return true;
+  if ((await redisClient.get(key)) !== inputOtp) return false;
+
+  // del returns 1 for only one of two concurrent requests
+  const used = await redisClient.del(key);
+  await redisClient.del(attemptsKey);
+  return used === 1;
 };

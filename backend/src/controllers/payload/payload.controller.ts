@@ -4,29 +4,20 @@ import { ApiError } from "../../utilities/ApiError.util.js";
 import { pool } from "../../config/db.config.js";
 import { ApiResponse } from "../../utilities/ApiResponse.js";
 import { role } from "../../types/auth.type.js";
-
-type dailyPayloadRequest = {
-  gross_weight: number;
-  net_weight: number;
-  quality_grade: "FINE" | "FINE_PLUS" | "STANDARD";
-  status: "IN_TRANSIT" | "COLLECTED" | "DELIVERED";
-  pluckingTime: string;
-};
+import {
+  parse,
+  payloadParamsSchema,
+  payloadSchema,
+  payloadStatusSchema,
+} from "../../validation/schemas.js";
+import { clearUnifiedDocs } from "../../services/cache.service.js";
 
 export const dailyPayloadCreator = asyncHandler(
   async (
-    req: Request<{}, {}, dailyPayloadRequest>,
+    req: Request,
     res: Response,
     next: NextFunction,
   ): Promise<Response | void> => {
-    const {
-      gross_weight,
-      net_weight,
-      quality_grade = "STANDARD",
-      status,
-      pluckingTime,
-    } = req.body;
-
     const userId = req.user?.userId;
     const userRole = req.user?.role as role;
 
@@ -34,15 +25,13 @@ export const dailyPayloadCreator = asyncHandler(
       return next(new ApiError(401, "unathenticated user"));
     }
 
-    if (
-      !gross_weight ||
-      !net_weight ||
-      !quality_grade ||
-      !status ||
-      !pluckingTime
-    ) {
-      return next(new ApiError(400, "field(s) missing in request Body"));
-    }
+    const {
+      gross_weight,
+      net_weight,
+      quality_grade,
+      status,
+      pluckingTime,
+    } = parse(payloadSchema, req.body);
 
     const assignmentQuery = await pool.query(
       `
@@ -109,57 +98,47 @@ export const dailyPayloadCreator = asyncHandler(
   },
 );
 
-type updatePayloadStatusRequest = {
-  status: "IN_TRANSIT" | "COLLECTED" | "DELIVERED";
-};
+// Status only moves forward, one step at a time
+const PREVIOUS_STATUS = { COLLECTED: "IN_TRANSIT", DELIVERED: "COLLECTED" } as const;
 
 export const updatePayloadStatus = asyncHandler(
   async (
-    req: Request<{ payloadId?: number }, {}, updatePayloadStatusRequest>,
+    req: Request,
     res: Response,
     next: NextFunction,
   ): Promise<Response | void> => {
-    const { payloadId } = req.params;
-    const { status } = req.body;
-
-    if (!payloadId || !status) {
-      return next(new ApiError(400, "Payload ID and status are required"));
-    }
-
     const userId: number = req.user!.userId;
     const userRole = req.user!.role as role;
 
     if (!userId || userRole !== "driver") {
-      return next(new ApiError(401, "Unauthorized user"));
+      return next(new ApiError(403, "Unauthorized user"));
     }
+
+    const { payloadId } = parse(payloadParamsSchema, req.params);
+    const { status } = parse(payloadStatusSchema, req.body);
 
     const updateQuery = await pool.query(
       `
-      UPDATE daily_leaf_payloads 
+      UPDATE daily_leaf_payloads
       SET status = $1
-      WHERE payload_id = $2 
-        AND driver_id = (
-          SELECT driver_id 
-          FROM driver 
-          WHERE user_id = $3
-        )
+      WHERE payload_id = $2
+        AND status = $4
+        AND driver_id = (SELECT driver_id FROM driver WHERE user_id = $3)
       RETURNING *;
       `,
-      [status.toUpperCase(), payloadId, userId],
+      [status, payloadId, userId, PREVIOUS_STATUS[status]],
     );
 
     if (updateQuery.rowCount === 0) {
-      return next(new ApiError(404, "Payload not found"));
+      return next(new ApiError(409, "Payload not found or status change not allowed"));
     }
+
+    await clearUnifiedDocs(updateQuery.rows[0].manager_id);
 
     return res
       .status(200)
       .json(
-        new ApiResponse(
-          200,
-          updateQuery.rows[0],
-          "payload updated successfully",
-        ),
+        new ApiResponse(200, updateQuery.rows[0], "payload updated successfully"),
       );
   },
 );
@@ -172,11 +151,11 @@ export const getPayloadVerifiedByDriver = asyncHandler(
   ): Promise<Response | void> => {
     const userId: number = req.user!.userId;
     const userRole = req.user!.role as role;
-    const { payloadId } = req.params;
-
     if (!userId || userRole !== "driver") {
-      return next(new ApiError(401, "Unauthorized user"));
+      return next(new ApiError(403, "Unauthorized user"));
     }
+
+    const { payloadId } = parse(payloadParamsSchema, req.params);
 
     const payloadQuery = await pool.query(
       `

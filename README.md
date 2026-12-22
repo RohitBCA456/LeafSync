@@ -1,67 +1,48 @@
-# LeafSync Backend API(Development Phase)
+# LeafSync Backend API (in development)
 
-LeafSync is a role-based agritech supply chain and network management backend designed to streamline vertical farming logistics operations across four distinct organizational tiers: Administrators, Managers, Drivers, and Small Tower Growers (STG).
+A role-based backend for collecting produce from small tower growers (STG), using drivers who deliver to factories run by managers.
 
-The platform serves as the central operational backbone for coordinating hydroponic tower yield reporting, driver dispatching, regional supervision, and platform administration through a strictly partitioned RESTful API architecture.
+## Setup
 
-## System Workflows
+Needs Node.js 20+, PostgreSQL with PostGIS, and Redis.
 
-LeafSync coordinates multi-party operations within an agritech supply network by providing dedicated workflows tailored to each participant's role:
+```bash
+cd backend
+npm install
+cp .env.sample .env        # fill in the values
+createdb your_db_name      # must be empty
+npm run db:schema
+npm run dev                # or: npm run build && npm start
 ```
 
-                  +------------------------------+
-                  |         System Admin         |
-                  | (Platform Control & Audits)  |
-                  +--------------+---------------+
-                                 |
-           +---------------------+---------------------+
-           |                                           |
-           v                                           v
-+----------------------+                   +----------------------+
-|   Regional Manager   |                   |  Small Tower Grower  |
-| (Dispatch & Metrics) |                   |  (Harvest & Yields)  |
-+----------+-----------+                   +----------------------+
-           |
-           v
-+----------------------+
-|   Transport Driver   |
-| (Produce Collection) |
-+----------------------+
+The server will not start without `ACCESS_TOKEN_SECRET`, `REFRESH_TOKEN_SECRET` and `COOKIE_SECRET`.
+
+## Roles
+
+- **stg**: verifies with Aadhaar or PAN, joins a factory, logs daily payloads.
+- **driver**: verifies with a driving licence, joins a factory, collects payloads.
+- **manager**: registers with `MANAGER_INVITE_CODE`, uploads a factory licence, accepts requests.
+
+There is no admin role. Factory licences are reviewed from the command line:
+
+```bash
+npm run verify-manager                              # list documents waiting
+npm run verify-manager -- manager@example.com approve
 ```
 
-## Core Operational Domains
+## Flow
 
-### Small Tower Grower (STG) Operations
+1. `POST /api/v1/users/send-otp`, then `POST /api/v1/users/register`.
+2. Drivers and growers verify at `GET /api/v1/verification/digilocker/auth?selectedDocType=...`. Managers use `POST /api/v1/manager/verification/verify-manager`.
+3. `GET /api/v1/request/list-nearby-factories`, then `POST /api/v1/request/create` with `{ "managerId": 1 }`.
+4. The manager answers with `POST /api/v1/request/update-request-status`. Accept drivers first, so that growers can be assigned to one.
+5. `POST /api/v1/request/assign-driver` with `{ "stgUserId": 1 }` assigns a driver again after a pickup.
+6. Payload status moves `IN_TRANSIT` → `COLLECTED` → `DELIVERED`.
 
-Small Tower Growers represent local vertical farm owners or hydroponic/aeroponic tower operators within the supply network.
+## Live tracking (Socket.IO)
 
-- **Yield and Production Logging:** Tracks harvest batches, tower health metrics, crop readiness, and produce availability for pickup.
-- **Account Provisioning:** Dedicated registration and verification flows for individual tower sites and farm operators.
+Connect with `auth: { token: accessToken }`. A trip ID is the driver's `driver_id`.
 
-### Driver and Fleet Management
-
-Drivers execute collection and delivery operations between grower sites, distribution hubs, and end buyers.
-
-- **Onboarding and Verification:** Captures driver credentials, licensing metadata, contact details, and vehicle transport capacities.
-- **Status Updates:** Real-time status reporting for driver availability, scheduled farm pickups, and route execution.
-
-### Managerial Oversight
-
-Regional managers oversee tower production metrics, driver availability, and harvest collection schedules.
-
-- **Operational Dashboards:** Provides access to real-time harvest yields, pending pickup requests, and grower activity across regions.
-- **Workflow Control:** Assigns drivers to specific grower locations to prevent harvest spoilage and transit delays.
-
-### Admin Governance
-
-Admins maintain global security, system configurations, and platform integrity.
-
-- **Privileged Account Creation:** Controls internal user creation (Admins and Managers) to prevent unauthorized public registration.
-- **System Auditing:** Broad oversight across all active growers, drivers, routes, and operational domains.
-
-## Architecture and Data Handling
-
-- **Domain-Isolated Controllers:** Separate registration and operational endpoints for each role prevent mixed concerns and enforce strict permission boundaries.
-- **Unified Response Standard:** Every request returns a standardized JSON structure with consistent success indicators, message bodies, and typed payloads.
-- **Centralized Error Handling:** Global exception interception catches runtime failures and database constraints, returning clean HTTP error responses.
-- **Data Integrity and Security:** Database interactions utilize parameterized queries to protect against SQL injection, alongside salted password hashing for credential management.
+- `join:trip` `{ tripId }`: the driver, their manager, or a grower with an active assignment.
+- `driver:update_location` `{ latitude, longitude }`: drivers only.
+- Server events: `trip:joined`, `trip:error`, `driver:location_updated`.

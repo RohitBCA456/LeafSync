@@ -5,7 +5,7 @@ import { resend } from "../config/resend.config.js";
 const OTP_EXPIRY_SECONDS = 600;
 
 function generateOtp(): string {
-  return crypto.randomInt(100000, 999999).toString();
+  return crypto.randomInt(100000, 1000000).toString();
 }
 
 export const sendOtpEmail = async (email: string): Promise<boolean> => {
@@ -16,6 +16,8 @@ export const sendOtpEmail = async (email: string): Promise<boolean> => {
 
   try {
     await redisClient.set(redisKey, otp, { EX: OTP_EXPIRY_SECONDS });
+
+    await redisClient.del(`otp_attempts:${cleanEmail}`);
 
     const { error } = await resend.emails.send({
       from: "LeafSync <onboarding@resend.dev>",

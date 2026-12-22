@@ -4,7 +4,16 @@ import bcrypt from "bcrypt";
 import { pool } from "../../config/db.config.js";
 import { ApiResponse } from "../../utilities/ApiResponse.js";
 import { asyncHandler } from "../../utilities/asyncHandler.util.js";
-import { BaseRegisterDTO, role } from "../../types/auth.type.js";
+import { role } from "../../types/auth.type.js";
+import crypto from "crypto";
+import {
+  avatarSchema,
+  emailSchema,
+  loginSchema,
+  parse,
+  registerSchema,
+  resetPasswordSchema,
+} from "../../validation/schemas.js";
 import { PutObjectCommand, S3Client } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { sendOtpEmail } from "../../services/otp.service.js";
@@ -13,6 +22,8 @@ import {
   generateAccessToken,
   generateRefreshToken,
   verifyRefreshToken,
+  hashToken,
+  tokenMatches,
 } from "../../utilities/token.util.js";
 import { redisClient } from "../../config/redis.config.js";
 
@@ -34,9 +45,16 @@ const COOKIE_OPTIONS = {
   maxAge: SESSION_TTL_SECONDS * 1000,
 };
 
+const isValidInviteCode = (code: string | undefined): boolean => {
+  const expected = process.env.MANAGER_INVITE_CODE;
+  if (!expected || !code) return false;
+  const digest = (v: string) => crypto.createHash("sha256").update(v).digest();
+  return crypto.timingSafeEqual(digest(code), digest(expected));
+};
+
 export const register = asyncHandler(
   async (
-    req: Request<{}, {}, BaseRegisterDTO>,
+    req: Request,
     res: Response,
     next: NextFunction,
   ): Promise<Response | void> => {
@@ -49,35 +67,16 @@ export const register = asyncHandler(
       longitude,
       otp,
       role: userRole,
-    } = req.body;
+      managerInviteCode,
+    } = parse(registerSchema, req.body);
 
-    if (
-      [name, email, password, ph_number, otp, userRole].some(
-        (field) => !field || field.trim() === "",
-      )
-    ) {
-      return next(new ApiError(400, "Some required fields are missing"));
-    }
-
-    if (!email.includes("@")) {
-      return next(new ApiError(400, "Invalid email address format"));
-    }
-
-    const normalizedRole = userRole.toLowerCase();
-    const allowedRoles = ["stg", "driver", "manager"];
-
-    if (!allowedRoles.includes(normalizedRole)) {
-      return next(
-        new ApiError(
-          400,
-          `Invalid role. Allowed roles: ${allowedRoles.join(", ")}`,
-        ),
-      );
+    if (userRole === "manager" && !isValidInviteCode(managerInviteCode)) {
+      return next(new ApiError(403, "A valid manager invite code is required"));
     }
 
     const existingUserQuery = await pool.query(
       `SELECT user_id, email, ph_number FROM users WHERE email = $1 OR ph_number = $2;`,
-      [email.toLowerCase(), ph_number],
+      [email, ph_number],
     );
 
     if (existingUserQuery.rows.length > 0) {
@@ -89,10 +88,9 @@ export const register = asyncHandler(
       );
     }
 
-    // const isOtpValid = await verifyOtpCode(email, otp);
-    // if (!isOtpValid) {
-    //   return next(new ApiError(400, "Invalid or expired OTP code"));
-    // }
+    if (!(await verifyOtpCode(email, otp))) {
+      return next(new ApiError(400, "Invalid or expired OTP code"));
+    }
 
     const hashPassword = await bcrypt.hash(password, BCRYPT_SALT_ROUNDS);
 
@@ -124,7 +122,7 @@ export const register = asyncHandler(
         ph_number,
         longitude,
         latitude,
-        normalizedRole,
+        userRole,
       ],
     );
 
@@ -134,23 +132,10 @@ export const register = asyncHandler(
     const accessToken = generateAccessToken(tokenPayload);
     const refreshToken = generateRefreshToken(tokenPayload);
 
-    const hashedRefreshToken = await bcrypt.hash(
-      refreshToken,
-      BCRYPT_SALT_ROUNDS,
-    );
     await pool.query(
       `UPDATE users SET refresh_token = $1, updated_at = NOW() WHERE user_id = $2;`,
-      [hashedRefreshToken, user.user_id],
+      [hashToken(refreshToken), user.user_id],
     );
-
-    const key = `user_session:${user.user_id}`;
-    const redisPayload = JSON.stringify({
-      userId: user.user_id,
-      role: user.role,
-      refresh_token: hashedRefreshToken,
-    });
-
-    await redisClient.setEx(key, SESSION_TTL_SECONDS, redisPayload);
 
     res.cookie("refreshToken", refreshToken, COOKIE_OPTIONS);
     res.cookie("accessToken", accessToken, COOKIE_OPTIONS);
@@ -180,8 +165,15 @@ export const uploadAvatarToS3 = asyncHandler(
     }
 
     const contentType = profile.mimetype;
-    const fileExtension =
-      profile.originalname.split(".").pop()?.toLowerCase() || "png";
+    const imageTypes: Record<string, string> = {
+      "image/jpeg": "jpg",
+      "image/png": "png",
+      "image/webp": "webp",
+    };
+    const fileExtension = imageTypes[contentType];
+    if (!fileExtension) {
+      return next(new ApiError(400, "Only JPEG, PNG or WEBP images are allowed"));
+    }
     const uniqueId = crypto.randomUUID();
 
     const s3Key = `uploads/users/profile/${userId}/${uniqueId}.${fileExtension}`;
@@ -225,12 +217,8 @@ export const updateAvatarUrl = asyncHandler(
       return next(new ApiError(401, "Unauthorized access"));
     }
 
-    const { fileUrl }: { fileUrl: string } = req.body;
     const { userId }: { userId: number } = req.user;
-
-    if (!fileUrl) {
-      return next(new ApiError(400, "File URL is required"));
-    }
+    const { fileUrl } = parse(avatarSchema, req.body);
 
     try {
       const result = await pool.query(
@@ -263,11 +251,7 @@ export const sendOtp = asyncHandler(
     res: Response,
     next: NextFunction,
   ): Promise<Response | void> => {
-    const { email } = req.body;
-
-    if (!email || !email.includes("@")) {
-      return next(new ApiError(400, "Please provide a valid email address"));
-    }
+    const { email } = parse(emailSchema, req.body);
 
     const isSent = await sendOtpEmail(email);
 
@@ -298,85 +282,37 @@ export const refreshAccessToken = asyncHandler(
       return next(new ApiError(401, "Refresh token is missing"));
     }
 
+    let userId: number;
     try {
-      const decoded = verifyRefreshToken(refreshToken);
-      const key = `user_session:${decoded.userId}`;
-      const cacheSession = await redisClient.get(key);
-
-      let user: {
-        user_id: number;
-        role: role;
-        refresh_token: string;
-      } | null = null;
-
-      if (cacheSession) {
-        const cachedSession = JSON.parse(cacheSession) as {
-          userId: number;
-          role: role;
-          refresh_token: string;
-        };
-
-        user = {
-          user_id: cachedSession.userId,
-          role: cachedSession.role,
-          refresh_token: cachedSession.refresh_token,
-        };
-      } else {
-        const userRes = await pool.query(
-          `SELECT user_id, role, refresh_token FROM users WHERE user_id = $1;`,
-          [decoded.userId],
-        );
-
-        user = userRes.rows[0];
-
-        if (!user || !user.refresh_token) {
-          return next(new ApiError(403, "Invalid refresh token"));
-        }
-
-        const redisPayload = JSON.stringify({
-          userId: user.user_id,
-          role: user.role,
-          refresh_token: user.refresh_token,
-        });
-        await redisClient.setEx(key, SESSION_TTL_SECONDS, redisPayload);
-      }
-
-      if (!user || !user.refresh_token) {
-        return next(new ApiError(403, "Invalid or expired session"));
-      }
-
-      const isMatched = await bcrypt.compare(refreshToken, user.refresh_token);
-      if (!isMatched) {
-        return next(new ApiError(403, "Invalid or reused refresh token"));
-      }
-
-      const newAccessToken = generateAccessToken({
-        userId: user.user_id,
-        role: user.role,
-      });
-
-      return res
-        .status(200)
-        .json(
-          new ApiResponse(
-            200,
-            { accessToken: newAccessToken },
-            "Token refreshed successfully",
-          ),
-        );
-    } catch (error) {
+      userId = verifyRefreshToken(refreshToken).userId;
+    } catch {
       return next(new ApiError(401, "Invalid or expired refresh token"));
     }
+
+    // Read from the database only, so logout and password reset take effect at once
+    const userRes = await pool.query(
+      `SELECT user_id, role, refresh_token FROM users WHERE user_id = $1;`,
+      [userId],
+    );
+    const user = userRes.rows[0] as
+      | { user_id: number; role: role; refresh_token: string | null }
+      | undefined;
+
+    if (!user?.refresh_token || !tokenMatches(refreshToken, user.refresh_token)) {
+      return next(new ApiError(403, "Invalid or reused refresh token"));
+    }
+
+    const accessToken = generateAccessToken({ userId: user.user_id, role: user.role });
+
+    return res
+      .status(200)
+      .json(new ApiResponse(200, { accessToken }, "Token refreshed successfully"));
   },
 );
 
 export const login = asyncHandler(
   async (req: Request, res: Response, next: NextFunction) => {
-    const { email, password }: { email: string; password: string } = req.body;
-
-    if (!email || !password) {
-      return next(new ApiError(400, "Email and password are required"));
-    }
+    const { email, password } = parse(loginSchema, req.body);
 
     const userRes = await pool.query(
       `
@@ -400,23 +336,10 @@ export const login = asyncHandler(
     const accessToken = generateAccessToken(tokenPayload);
     const refreshToken = generateRefreshToken(tokenPayload);
 
-    const hashedRefreshToken = await bcrypt.hash(
-      refreshToken,
-      BCRYPT_SALT_ROUNDS,
-    );
     await pool.query(
       `UPDATE users SET refresh_token = $1, updated_at = NOW() WHERE user_id = $2;`,
-      [hashedRefreshToken, user.user_id],
+      [hashToken(refreshToken), user.user_id],
     );
-
-    const key = `user_session:${user.user_id}`;
-    const redisPayload: string = JSON.stringify({
-      userId: user.user_id,
-      role: user.role,
-      refresh_token: hashedRefreshToken,
-    });
-
-    await redisClient.setEx(key, SESSION_TTL_SECONDS, redisPayload);
 
     res.cookie("refreshToken", refreshToken, COOKIE_OPTIONS);
     res.cookie("accessToken", accessToken, COOKIE_OPTIONS);
@@ -441,9 +364,6 @@ export const logout = asyncHandler(
       `UPDATE users SET refresh_token = NULL, updated_at = NOW() WHERE user_id = $1;`,
       [userId],
     );
-
-    const key = `user_session:${userId}`;
-    await redisClient.del(key);
 
     const clearOptions = {
       httpOnly: COOKIE_OPTIONS.httpOnly,
@@ -532,10 +452,7 @@ export const resetPassword = asyncHandler(
       return next(new ApiError(401, "user is not authenticated"));
     }
 
-    const {
-      currentPassword,
-      newPassword,
-    }: { currentPassword: string; newPassword: string } = req.body;
+    const { currentPassword, newPassword } = parse(resetPasswordSchema, req.body);
 
     const dbRecord = await pool.query(
       `
@@ -579,6 +496,6 @@ export const resetPassword = asyncHandler(
 
     return res
       .status(200)
-      .json(new ApiResponse(200, "password reset successfully"));
+      .json(new ApiResponse(200, null, "password reset successfully"));
   },
 );

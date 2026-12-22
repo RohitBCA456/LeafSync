@@ -1,8 +1,12 @@
+import "./src/config/env.js";
 import { pool } from "./src/config/db.config.js";
 import { connectRedis } from "./src/config/redis.config.js";
-import { server } from "./app.js";
+import { server, io } from "./app.js";
+import { registerRealtime } from "./src/services/realTimecoord.js";
 
-const PORT: number = 5000;
+const PORT = Number(process.env.PORT) || 5000;
+
+registerRealtime(io);
 
 async function startServer() {
   try {

@@ -4,7 +4,14 @@ import { ApiError } from "../../utilities/ApiError.util.js";
 import { redisClient } from "../../config/redis.config.js";
 import { pool } from "../../config/db.config.js";
 import { ApiResponse } from "../../utilities/ApiResponse.js";
-import { role } from "../../types/auth.type.js";
+import {
+  assignDriverSchema,
+  createRequestSchema,
+  parse,
+  updateRequestSchema,
+} from "../../validation/schemas.js";
+import { clearDriverRoute } from "../../services/cache.service.js";
+import type { PoolClient } from "pg";
 
 type FactoryResponse = {
   manager_id: number;
@@ -76,7 +83,7 @@ export const listOfAllNearByFactories = asyncHandler(
 
     const query = `
       SELECT 
-        m.user_id AS manager_id,
+        m.manager_id,
         u.name AS manager_name,
         u.ph_number,
         ST_Y(u.location::geometry) AS latitude,
@@ -92,7 +99,7 @@ export const listOfAllNearByFactories = asyncHandler(
         FROM users
         WHERE user_id = $1
       ) AS target
-      WHERE doc_verification_status = 'VERIFIED'
+      WHERE m.doc_verification_status = 'VERIFIED'
       AND ST_DWithin(
         u.location::geography,
         target.location::geography,
@@ -118,155 +125,179 @@ export const listOfAllNearByFactories = asyncHandler(
   },
 );
 
-type StatusUpdateRequest = {
-  userId: number;
-  role: role;
-  status: "ACCEPTED" | "REJECTED";
+// Drivers and STGs ask to join a factory; only then can its manager accept them
+export const createRequest = asyncHandler(
+  async (req: Request, res: Response, next: NextFunction): Promise<Response | void> => {
+    const userId = req.user?.userId;
+    const userRole = req.user?.role;
+
+    if (!userId || (userRole !== "driver" && userRole !== "stg")) {
+      return next(new ApiError(403, "Only Drivers and STGs can send requests"));
+    }
+
+    const { managerId } = parse(createRequestSchema, req.body);
+    const tableName = userRole === "driver" ? "driver" : "stg";
+
+    const manager = await pool.query(
+      `SELECT 1 FROM manager WHERE manager_id = $1 AND doc_verification_status = 'VERIFIED';`,
+      [managerId],
+    );
+    if (!manager.rowCount) {
+      return next(new ApiError(404, "Verified manager not found"));
+    }
+
+    const result = await pool.query(
+      `UPDATE ${tableName}
+       SET request_status = 'PENDING', requested_garden_manager_id = $1, updated_at = NOW()
+       WHERE user_id = $2
+         AND doc_verification_status = 'VERIFIED'
+         AND (request_status IS NULL OR request_status = 'REJECTED')
+       RETURNING request_status, requested_garden_manager_id;`,
+      [managerId, userId],
+    );
+
+    if (!result.rowCount) {
+      return next(
+        new ApiError(409, "You must be verified and have no pending or accepted request"),
+      );
+    }
+
+    return res.status(201).json(new ApiResponse(201, result.rows[0], "Request sent"));
+  },
+);
+
+const getManagerId = async (userId: number): Promise<number> => {
+  const result = await pool.query(
+    `SELECT manager_id FROM manager WHERE user_id = $1 AND doc_verification_status = 'VERIFIED';`,
+    [userId],
+  );
+  if (!result.rows[0]) {
+    throw new ApiError(403, "Manager must be verified");
+  }
+  return result.rows[0].manager_id;
+};
+
+// Assigns the nearest accepted driver (within 10 km) to an accepted STG
+const assignNearestDriver = async (
+  client: PoolClient,
+  stgUserId: number,
+  stgId: number,
+  managerId: number,
+) => {
+  const nearest = await client.query(
+    `SELECT d.driver_id, d.user_id,
+            ST_Distance(u.location, t.location) AS distance_meters
+     FROM driver d
+     JOIN users u ON d.user_id = u.user_id
+     JOIN users t ON t.user_id = $1
+     WHERE d.doc_verification_status = 'VERIFIED'
+       AND d.request_status = 'ACCEPTED'
+       AND d.requested_garden_manager_id = $2
+       AND ST_DWithin(u.location, t.location, 10000)
+     ORDER BY distance_meters ASC
+     LIMIT 1;`,
+    [stgUserId, managerId],
+  );
+
+  const driver = nearest.rows[0];
+  if (!driver) return null;
+
+  const inserted = await client.query(
+    `INSERT INTO driver_stg_assignments (driver_id, stg_id, manager_id, distance, status)
+     VALUES ($1, $2, $3, $4, 'ACTIVE')
+     ON CONFLICT (stg_id) WHERE status = 'ACTIVE' DO NOTHING
+     RETURNING *;`,
+    [driver.driver_id, stgId, managerId, driver.distance_meters],
+  );
+
+  return inserted.rows[0] ? { ...inserted.rows[0], driver_user_id: driver.user_id } : null;
+};
+
+const inTransaction = async <T>(work: (client: PoolClient) => Promise<T>): Promise<T> => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 };
 
 export const updateRequestStatus = asyncHandler(
-  async (
-    req: Request<{}, {}, StatusUpdateRequest>,
-    res: Response,
-    next: NextFunction,
-  ): Promise<Response | void> => {
-    const { userId, role, status } = req.body;
-    const manager_user_id = req.user?.userId;
-    const isRoleManager = req.user?.role;
-
-    if (!manager_user_id || isRoleManager?.toLocaleLowerCase() !== "manager") {
-      return next(new ApiError(401, "unauthenticated user"));
+  async (req: Request, res: Response, next: NextFunction): Promise<Response | void> => {
+    if (!req.user || req.user.role !== "manager") {
+      return next(new ApiError(403, "Only managers can answer requests"));
     }
 
-    if (!userId || !role || !status) {
-      return next(
-        new ApiError(400, "userId, role and status field is missing"),
-      );
-    }
+    const { userId, role, status } = parse(updateRequestSchema, req.body);
+    const managerId = await getManagerId(req.user.userId);
+    const tableName = role === "driver" ? "driver" : "stg";
 
-    const normalizedRole = role.toLocaleLowerCase().trim();
-    if (!["stg", "driver"].includes(normalizedRole)) {
-      return next(
-        new ApiError(
-          400,
-          "Invalid role. Role must be either 'stg' or 'driver'",
-        ),
-      );
-    }
-
-    const normalizeStatus = status.toUpperCase().trim();
-    if (!["ACCEPTED", "REJECTED"].includes(normalizeStatus)) {
-      return next(
-        new ApiError(
-          400,
-          "Invalid status type. Allowed: 'ACCEPTED', 'REJECTED'",
-        ),
-      );
-    }
-
-    const tableName = normalizedRole === "driver" ? "driver" : "stg";
-
-    const managerData = await pool.query(
-      `
-      SELECT manager_id FROM manager WHERE user_id = $1;
-      `,
-      [manager_user_id],
-    );
-
-    let manager_id = null;
-    if (managerData) {
-      manager_id = managerData.rows[0].manager_id;
-    }
-
-    const client = await pool.connect();
-    try {
-      await client.query("BEGIN");
-      const dbResult = await client.query(
-        `
-      UPDATE ${tableName} SET request_status = $1, 
-      requested_garden_manager_id = $2,
-      updated_at = NOW()
-      WHERE user_id = $3
-      RETURNING *;
-      `,
-        [status.toUpperCase(), manager_id, userId],
+    const data = await inTransaction(async (client) => {
+      const updated = await client.query(
+        `UPDATE ${tableName}
+         SET request_status = $1, updated_at = NOW()
+         WHERE user_id = $2
+           AND requested_garden_manager_id = $3
+           AND request_status = 'PENDING'
+         RETURNING user_id, ${role}_id, request_status, requested_garden_manager_id;`,
+        [status, userId, managerId],
       );
 
-      const queryData = dbResult.rows[0];
-
+      const queryData = updated.rows[0];
       if (!queryData) {
-        await client.query("ROLLBACK");
-        return next(
-          new ApiError(404, `no ${normalizedRole} found for user_id ${userId}`),
-        );
+        throw new ApiError(404, `No pending request from this ${role}`);
       }
 
-      let assignedDriver = null;
+      const assignedDriver =
+        status === "ACCEPTED" && role === "stg"
+          ? await assignNearestDriver(client, userId, queryData.stg_id, managerId)
+          : null;
 
-      if (normalizeStatus === "ACCEPTED" && normalizedRole === "stg") {
-        const dbQuery = await client.query(
-          `
-            WITH target_stg AS (
-            SELECT location FROM users
-            WHERE user_id = $1
-            ),
-            nearest_driver AS (
-            SELECT u.location, 
-            d.driver_id,
-            ST_Distance(u.location::geography, t.location::geography) AS distance_meters
-            FROM driver d
-            JOIN users u ON d.user_id = u.user_id
-            CROSS JOIN target_stg t
-            WHERE d.doc_verification_status = 'VERIFIED' AND
-            d.requested_garden_manager_id = $2 AND
-            ST_DWithin(u.location::geography, t.location::geography, 10000)
-            )
-            SELECT * FROM nearest_driver
-            ORDER BY distance_meters ASC
-            LIMIT 1
-            `,
-          [userId, manager_id],
-        );
+      return { queryData, assignedDriver };
+    });
 
-        assignedDriver = dbQuery.rows[0];
-        if (assignedDriver) {
-          await client.query(
-            `
-            INSERT INTO driver_stg_assignments(driver_id, stg_id, manager_id, distance, status)
-            VALUES($1, $2, $3, $4, 'ACTIVE')
-            `,
-            [
-              assignedDriver.driver_id,
-              queryData.stg_id,
-              manager_id,
-              assignedDriver.distance_meters,
-            ],
-          );
-        }
-      }
-
-      await client.query("COMMIT");
-      return res.status(201).json(
-        new ApiResponse(
-          201,
-          {
-            queryData,
-            assignedDriver,
-          },
-          "assigned driver to stg successfully",
-        ),
-      );
-    } catch (error) {
-      await client.query("ROLLBACK");
-      return next(
-        new ApiError(
-          500,
-          "internal server error while updating request status",
-          error as any,
-        ),
-      );
-    } finally {
-      client.release();
+    if (data.assignedDriver) {
+      await clearDriverRoute(data.assignedDriver.driver_user_id);
     }
+
+    return res.status(200).json(new ApiResponse(200, data, "Request updated"));
+  },
+);
+
+// For the next pickup, or when no driver was nearby at the time of acceptance
+export const assignDriver = asyncHandler(
+  async (req: Request, res: Response, next: NextFunction): Promise<Response | void> => {
+    if (!req.user || req.user.role !== "manager") {
+      return next(new ApiError(403, "Only managers can assign drivers"));
+    }
+
+    const { stgUserId } = parse(assignDriverSchema, req.body);
+    const managerId = await getManagerId(req.user.userId);
+
+    const assignment = await inTransaction(async (client) => {
+      const stg = await client.query(
+        `SELECT stg_id FROM stg
+         WHERE user_id = $1 AND requested_garden_manager_id = $2 AND request_status = 'ACCEPTED';`,
+        [stgUserId, managerId],
+      );
+      if (!stg.rows[0]) {
+        throw new ApiError(404, "No accepted STG found");
+      }
+      return assignNearestDriver(client, stgUserId, stg.rows[0].stg_id, managerId);
+    });
+
+    if (!assignment) {
+      return next(new ApiError(409, "STG already has an active driver, or none is nearby"));
+    }
+
+    await clearDriverRoute(assignment.driver_user_id);
+
+    return res.status(201).json(new ApiResponse(201, assignment, "Driver assigned"));
   },
 );

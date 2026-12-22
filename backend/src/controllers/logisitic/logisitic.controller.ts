@@ -7,17 +7,19 @@ import { ApiResponse } from "../../utilities/ApiResponse.js";
 import { asyncHandler } from "../../utilities/asyncHandler.util.js";
 import { Request, Response, NextFunction } from "express";
 
+import { parse, stgParamsSchema } from "../../validation/schemas.js";
+import { clearDriverRoute, routeKey, unifiedDocsKey } from "../../services/cache.service.js";
+
 const ROUTE_CACHE_TTL = 3600;
 
 export const updateDsaStatus = asyncHandler(
   async (
-    req: Request<{ stgId?: string }>,
+    req: Request,
     res: Response,
     next: NextFunction,
   ): Promise<Response | void> => {
     const userId = req.user?.userId;
     const userRole = req.user?.role?.toLowerCase() as role;
-    const { stgId } = req.params;
 
     if (!userId || !["driver", "manager"].includes(userRole)) {
       return next(
@@ -25,9 +27,7 @@ export const updateDsaStatus = asyncHandler(
       );
     }
 
-    if (!stgId) {
-      return next(new ApiError(400, "STG ID parameter is required"));
-    }
+    const { stgId } = parse(stgParamsSchema, req.params);
 
     let updateQuery;
 
@@ -47,7 +47,7 @@ export const updateDsaStatus = asyncHandler(
       );
 
       if (updateQuery.rowCount && updateQuery.rowCount > 0) {
-        await redisClient.del(`allocated_stgs:${userId}`);
+        await clearDriverRoute(userId);
       }
     } else {
       updateQuery = await pool.query(
@@ -67,7 +67,7 @@ export const updateDsaStatus = asyncHandler(
       if (updateQuery.rowCount && updateQuery.rowCount > 0) {
         const driverUserId = updateQuery.rows[0].driver_user_id;
         if (driverUserId) {
-          await redisClient.del(`allocated_stgs:${driverUserId}`);
+          await clearDriverRoute(driverUserId);
         }
       }
     }
@@ -106,7 +106,7 @@ export const getOptmizedRoute = asyncHandler(
       return next(new ApiError(401, "Unauthenticated user or invalid role"));
     }
 
-    const cacheKey = `driver:route:${userId}`;
+    const cacheKey = routeKey(userId);
 
     try {
       const cachedRoute = await redisClient.get(cacheKey);
@@ -260,9 +260,12 @@ export const getUnifiedDocs = asyncHandler(
       [userId],
     );
 
-    const manager_id = managerIdQuery.rows[0].manager_id;
+    const manager_id = managerIdQuery.rows[0]?.manager_id;
+    if (!manager_id) {
+      return next(new ApiError(404, "no valid docs found"));
+    }
 
-    const key = `manager:${manager_id}:unifiedDocs`;
+    const key = unifiedDocsKey(manager_id);
 
     const cachedDocs = await redisClient.get(key);
 
@@ -303,7 +306,7 @@ export const getUnifiedDocs = asyncHandler(
           new ApiResponse(
             200,
             unifiedDocsQuery.rows,
-            "successfully fetched all the payloads under the mamager",
+            "successfully fetched all the payloads under the manager",
           ),
         );
     }

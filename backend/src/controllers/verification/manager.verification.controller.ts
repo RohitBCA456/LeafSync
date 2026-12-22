@@ -51,28 +51,16 @@ export const uploadVerificationDoc = asyncHandler(
       );
     }
 
-    console.log(doc);
-
-    if (doc.mimetype !== "application/pdf") {
+    if (doc.mimetype !== "application/pdf" || !doc.buffer.subarray(0, 5).equals(Buffer.from("%PDF-"))) {
       return next(new ApiError(400, "Only PDF format documents are allowed"));
     }
 
     const docType = (req.body.docType ||
       "FACTORY_LICENSE") as VerificationDocType;
 
-    if (!docType) {
-      return next(
-        new ApiError(400, "Document type or valid file extension is required"),
-      );
-    }
-
     const config = MAP_ROLE_DOC[userRole];
 
-    console.log(config);
-
-    console.log(docType.toLocaleLowerCase());
-
-    if (!config?.docChoice.includes(docType.toLocaleLowerCase())) {
+    if (!config?.docChoice.includes(String(docType).toLowerCase())) {
       return next(new ApiError(400, "not a valid docType for manager"));
     }
 
@@ -90,7 +78,7 @@ export const uploadVerificationDoc = asyncHandler(
       ON CONFLICT (user_id)
       DO UPDATE SET 
       factory_verification = EXCLUDED.factory_verification, 
-      doc_verification_status = 'VERIFIED',
+      doc_verification_status = 'PENDING',
       updated_at = NOW()
       RETURNING doc_verification_status, factory_verification;
       `,
@@ -109,7 +97,7 @@ export const uploadVerificationDoc = asyncHandler(
         new ApiResponse(
           201,
           manager,
-          "Document uploaded successfully for verification by the admin",
+          "Document uploaded. It is pending review",
         ),
       );
   },
