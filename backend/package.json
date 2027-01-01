@@ -6,8 +6,11 @@
     "dev": "tsx watch server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "db:schema": "tsx scripts/db-schema.ts",
-    "verify-manager": "tsx scripts/verify-manager.ts"
+    "db:schema": "tsx scripts/db-schema.ts && tsx scripts/db-migrate.ts",
+    "db:migrate": "tsx scripts/db-migrate.ts",
+    "verify-manager": "tsx scripts/verify-manager.ts",
+    "test": "vitest"
+
   },
   "devDependencies": {
     "@types/bcrypt": "^6.0.0",

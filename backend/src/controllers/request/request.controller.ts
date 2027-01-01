@@ -11,8 +11,7 @@ import {
   updateRequestSchema,
 } from "../../validation/schemas.js";
 import { clearDriverRoute } from "../../services/cache.service.js";
-import { assignNearestDriver } from "../../services/assignment.service.js";
-import { inTransaction } from "../../utilities/transaction.util.js";
+import { PoolClient } from "pg";
 
 type FactoryResponse = {
   manager_id: number;
@@ -223,10 +222,14 @@ const assignNearestDriver = async (
     [driver.driver_id, stgId, managerId, driver.distance_meters],
   );
 
-  return inserted.rows[0] ? { ...inserted.rows[0], driver_user_id: driver.user_id } : null;
+  return inserted.rows[0]
+    ? { ...inserted.rows[0], driver_user_id: driver.user_id }
+    : null;
 };
 
-const inTransaction = async <T>(work: (client: PoolClient) => Promise<T>): Promise<T> => {
+const inTransaction = async <T>(
+  work: (client: PoolClient) => Promise<T>,
+): Promise<T> => {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -292,7 +295,6 @@ export const updateRequestStatus = asyncHandler(
   },
 );
 
-// For the next pickup, or when no driver was nearby at the time of acceptance
 export const assignDriver = asyncHandler(
   async (
     req: Request,
@@ -341,7 +343,11 @@ export const assignDriver = asyncHandler(
 );
 
 export const listPendingRequests = asyncHandler(
-  async (req: Request, res: Response, next: NextFunction): Promise<Response | void> => {
+  async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<Response | void> => {
     if (req.user?.role !== "manager") {
       return next(new ApiError(403, "Only managers can list requests"));
     }
@@ -349,13 +355,17 @@ export const listPendingRequests = asyncHandler(
     const result = await pool.query(
       ["driver", "stg"]
         .map(
-          (role) => `SELECT u.user_id AS "userId", '${role}' AS role, u.name, u.ph_number
+          (
+            role,
+          ) => `SELECT u.user_id AS "userId", '${role}' AS role, u.name, u.ph_number
             FROM ${role} r JOIN users u ON u.user_id = r.user_id
             WHERE r.requested_garden_manager_id = $1 AND r.request_status = 'PENDING'`,
         )
         .join(" UNION ALL "),
       [managerId],
     );
-    return res.status(200).json(new ApiResponse(200, result.rows, "Pending requests"));
+    return res
+      .status(200)
+      .json(new ApiResponse(200, result.rows, "Pending requests"));
   },
 );
