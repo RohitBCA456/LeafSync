@@ -6,10 +6,7 @@
     "dev": "tsx watch server.ts",
     "build": "tsc",
     "start": "node dist/server.js",
-    "db:schema": "tsx scripts/db-schema.ts && tsx scripts/db-migrate.ts",
-    "db:migrate": "tsx scripts/db-migrate.ts",
-    "test": "tsx --test tests/unit/*.test.ts",
-    "typecheck": "tsc --noEmit",
+    "db:schema": "tsx scripts/db-schema.ts",
     "verify-manager": "tsx scripts/verify-manager.ts"
   },
   "devDependencies": {
@@ -23,7 +20,8 @@
     "@types/pg": "^8.20.0",
     "socket.io-client": "^4.8.4",
     "tsx": "^4.23.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1095.0",

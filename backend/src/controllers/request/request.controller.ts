@@ -131,7 +131,11 @@ export const listOfAllNearByFactories = asyncHandler(
 
 // Drivers and STGs ask to join a factory; only then can its manager accept them
 export const createRequest = asyncHandler(
-  async (req: Request, res: Response, next: NextFunction): Promise<Response | void> => {
+  async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<Response | void> => {
     const userId = req.user?.userId;
     const userRole = req.user?.role;
 
@@ -162,11 +166,16 @@ export const createRequest = asyncHandler(
 
     if (!result.rowCount) {
       return next(
-        new ApiError(409, "You must be verified and have no pending or accepted request"),
+        new ApiError(
+          409,
+          "You must be verified and have no pending or accepted request",
+        ),
       );
     }
 
-    return res.status(201).json(new ApiResponse(201, result.rows[0], "Request sent"));
+    return res
+      .status(201)
+      .json(new ApiResponse(201, result.rows[0], "Request sent"));
   },
 );
 
@@ -181,8 +190,63 @@ const getManagerId = async (userId: number): Promise<number> => {
   return result.rows[0].manager_id;
 };
 
+// Assigns the nearest accepted driver (within 10 km) to an accepted STG
+const assignNearestDriver = async (
+  client: PoolClient,
+  stgUserId: number,
+  stgId: number,
+  managerId: number,
+) => {
+  const nearest = await client.query(
+    `SELECT d.driver_id, d.user_id,
+            ST_Distance(u.location, t.location) AS distance_meters
+     FROM driver d
+     JOIN users u ON d.user_id = u.user_id
+     JOIN users t ON t.user_id = $1
+     WHERE d.doc_verification_status = 'VERIFIED'
+       AND d.request_status = 'ACCEPTED'
+       AND d.requested_garden_manager_id = $2
+       AND ST_DWithin(u.location, t.location, 10000)
+     ORDER BY distance_meters ASC
+     LIMIT 1;`,
+    [stgUserId, managerId],
+  );
+
+  const driver = nearest.rows[0];
+  if (!driver) return null;
+
+  const inserted = await client.query(
+    `INSERT INTO driver_stg_assignments (driver_id, stg_id, manager_id, distance, status)
+     VALUES ($1, $2, $3, $4, 'ACTIVE')
+     ON CONFLICT (stg_id) WHERE status = 'ACTIVE' DO NOTHING
+     RETURNING *;`,
+    [driver.driver_id, stgId, managerId, driver.distance_meters],
+  );
+
+  return inserted.rows[0] ? { ...inserted.rows[0], driver_user_id: driver.user_id } : null;
+};
+
+const inTransaction = async <T>(work: (client: PoolClient) => Promise<T>): Promise<T> => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await work(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
 export const updateRequestStatus = asyncHandler(
-  async (req: Request, res: Response, next: NextFunction): Promise<Response | void> => {
+  async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<Response | void> => {
     if (!req.user || req.user.role !== "manager") {
       return next(new ApiError(403, "Only managers can answer requests"));
     }
@@ -209,7 +273,12 @@ export const updateRequestStatus = asyncHandler(
 
       const assignedDriver =
         status === "ACCEPTED" && role === "stg"
-          ? await assignNearestDriver(client, userId, queryData.stg_id, managerId)
+          ? await assignNearestDriver(
+              client,
+              userId,
+              queryData.stg_id,
+              managerId,
+            )
           : null;
 
       return { queryData, assignedDriver };
@@ -225,7 +294,11 @@ export const updateRequestStatus = asyncHandler(
 
 // For the next pickup, or when no driver was nearby at the time of acceptance
 export const assignDriver = asyncHandler(
-  async (req: Request, res: Response, next: NextFunction): Promise<Response | void> => {
+  async (
+    req: Request,
+    res: Response,
+    next: NextFunction,
+  ): Promise<Response | void> => {
     if (!req.user || req.user.role !== "manager") {
       return next(new ApiError(403, "Only managers can assign drivers"));
     }
@@ -242,16 +315,28 @@ export const assignDriver = asyncHandler(
       if (!stg.rows[0]) {
         throw new ApiError(404, "No accepted STG found");
       }
-      return assignNearestDriver(client, stgUserId, stg.rows[0].stg_id, managerId);
+      return assignNearestDriver(
+        client,
+        stgUserId,
+        stg.rows[0].stg_id,
+        managerId,
+      );
     });
 
     if (!assignment) {
-      return next(new ApiError(409, "STG already has an active driver, or none is nearby"));
+      return next(
+        new ApiError(
+          409,
+          "STG already has an active driver, or none is nearby",
+        ),
+      );
     }
 
     await clearDriverRoute(assignment.driver_user_id);
 
-    return res.status(201).json(new ApiResponse(201, assignment, "Driver assigned"));
+    return res
+      .status(201)
+      .json(new ApiResponse(201, assignment, "Driver assigned"));
   },
 );
 
