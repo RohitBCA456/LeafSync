@@ -115,15 +115,7 @@ export const register = asyncHandler(
         ST_X(location::geometry) AS longitude,
         role;
       `,
-      [
-        name,
-        email,
-        hashPassword,
-        ph_number,
-        longitude,
-        latitude,
-        userRole,
-      ],
+      [name, email, hashPassword, ph_number, longitude, latitude, userRole],
     );
 
     const user = result.rows[0];
@@ -172,7 +164,9 @@ export const uploadAvatarToS3 = asyncHandler(
     };
     const fileExtension = imageTypes[contentType];
     if (!fileExtension) {
-      return next(new ApiError(400, "Only JPEG, PNG or WEBP images are allowed"));
+      return next(
+        new ApiError(400, "Only JPEG, PNG or WEBP images are allowed"),
+      );
     }
     const uniqueId = crypto.randomUUID();
 
@@ -253,17 +247,14 @@ export const sendOtp = asyncHandler(
   ): Promise<Response | void> => {
     const { email } = parse(emailSchema, req.body);
 
-    const isSent = await sendOtpEmail(email);
-
-    if (!isSent) {
-      return next(
-        new ApiError(500, "Failed to send OTP email. Please try again."),
-      );
+    try {
+      await sendOtpEmail(email);
+      return res
+        .status(200)
+        .json(new ApiResponse(200, null, "OTP sent successfully"));
+    } catch (error) {
+      return next(new ApiError(500, "Failed to send OTP", error as any));
     }
-
-    return res
-      .status(200)
-      .json(new ApiResponse(200, null, "OTP code sent successfully"));
   },
 );
 
@@ -298,15 +289,23 @@ export const refreshAccessToken = asyncHandler(
       | { user_id: number; role: role; refresh_token: string | null }
       | undefined;
 
-    if (!user?.refresh_token || !tokenMatches(refreshToken, user.refresh_token)) {
+    if (
+      !user?.refresh_token ||
+      !tokenMatches(refreshToken, user.refresh_token)
+    ) {
       return next(new ApiError(403, "Invalid or reused refresh token"));
     }
 
-    const accessToken = generateAccessToken({ userId: user.user_id, role: user.role });
+    const accessToken = generateAccessToken({
+      userId: user.user_id,
+      role: user.role,
+    });
 
     return res
       .status(200)
-      .json(new ApiResponse(200, { accessToken }, "Token refreshed successfully"));
+      .json(
+        new ApiResponse(200, { accessToken }, "Token refreshed successfully"),
+      );
   },
 );
 
@@ -452,7 +451,10 @@ export const resetPassword = asyncHandler(
       return next(new ApiError(401, "user is not authenticated"));
     }
 
-    const { currentPassword, newPassword } = parse(resetPasswordSchema, req.body);
+    const { currentPassword, newPassword } = parse(
+      resetPasswordSchema,
+      req.body,
+    );
 
     const dbRecord = await pool.query(
       `
