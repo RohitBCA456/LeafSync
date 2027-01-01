@@ -23,7 +23,7 @@ export const getOptimizedDriverRoute = async (
     .map((coord) => `${coord.longitude},${coord.latitude}`)
     .join(";");
 
-  const url = `http://router.project-osrm.org/trip/v1/driving/${formattedCoordinates}?source=first&destination=last&roundtrip=false&geometries=geojson&overview=full`;
+  const url = `${process.env.OSRM_BASE_URL || "https://router.project-osrm.org"}/trip/v1/driving/${formattedCoordinates}?source=first&destination=last&roundtrip=false&geometries=geojson&overview=full`;
 
   try {
     const response = await fetch(url);

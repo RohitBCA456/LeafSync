@@ -5,6 +5,12 @@ import { VerificationDocType } from "../types/auth.type.js";
 
 const BASE_URL = process.env.SANDBOX_BASE_URL || "https://api.sandbox.co.in";
 
+// Axios errors carry request headers, which hold the API secret: never log them whole
+const logSandboxError = (message: string, error: unknown) => {
+  const e = error as { message?: string; response?: { status?: number } };
+  console.error(message, e.response?.status ?? "", e.message);
+};
+
 export const getSandboxAccessToken = async (): Promise<string> => {
   try {
     const response = await axios.post(
@@ -21,7 +27,7 @@ export const getSandboxAccessToken = async (): Promise<string> => {
 
     return response.data.data.access_token;
   } catch (error) {
-    console.log("error occured while fetching sandbox access token", error);
+    logSandboxError("error occured while fetching sandbox access token", error);
     throw error;
   }
 };
@@ -55,7 +61,7 @@ export const initiateDigiLockerSession = async (
 
     return response.data.data;
   } catch (error) {
-    console.log("error while initializing session with digilocker", error);
+    logSandboxError("error while initializing session with digilocker", error);
     throw error;
   }
 };
@@ -80,7 +86,7 @@ export const getSessionStatus = async (
 
     return response.data.data;
   } catch (error) {
-    console.log("error while establishing session", error);
+    logSandboxError("error while establishing session", error);
     throw error;
   }
 };

@@ -1,0 +1,3186 @@
+{
+ "info": {
+  "name": "LeafSync API",
+  "description": "Run the whole collection in order with the Collection Runner or newman. See postman/README.md.",
+  "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+ },
+ "variable": [
+  {
+   "key": "baseUrl",
+   "value": "http://localhost:5000/api/v1"
+  },
+  {
+   "key": "mockUrl",
+   "value": "http://localhost:4000"
+  },
+  {
+   "key": "origin",
+   "value": "http://localhost:5500"
+  },
+  {
+   "key": "inviteCode",
+   "value": "test-invite"
+  },
+  {
+   "key": "webhookSecret",
+   "value": "test-webhook-secret"
+  },
+  {
+   "key": "run",
+   "value": ""
+  }
+ ],
+ "event": [
+  {
+   "listen": "prerequest",
+   "script": {
+    "type": "text/javascript",
+    "exec": [
+     "if (!pm.request.headers.has(\"Origin\") && pm.info.requestName.indexOf(\"no Origin\") === -1) pm.request.headers.add({key: \"Origin\", value: pm.variables.get(\"origin\")});"
+    ]
+   }
+  }
+ ],
+ "item": [
+  {
+   "name": "0. Security checks",
+   "item": [
+    {
+     "name": "No token is rejected",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": "{{baseUrl}}/users/current-user"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "// A new id per run keeps emails and phone numbers unique; old login cookies are cleared",
+         "pm.collectionVariables.set(\"run\", String(Date.now()).slice(-8));",
+         "pm.cookies.jar().clear(pm.variables.get(\"baseUrl\"), () => {});"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Foreign origin is rejected",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Origin",
+        "value": "https://evil.example"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/login",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"a@b.co\",\n  \"password\": \"x\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 403\", () => pm.response.to.have.status(403));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Webhook without signature is rejected",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/webhook",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"event\": \"payment.captured\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Invalid input returns field errors",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/register",
+      "body": {
+       "mode": "raw",
+       "raw": "{}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 400\", () => pm.response.to.have.status(400));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "1. Registration",
+   "item": [
+    {
+     "name": "Manager with wrong invite code",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/register",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"X\",\n  \"email\": \"x{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\",\n  \"ph_number\": \"+9170{{run}}\",\n  \"latitude\": 27.47,\n  \"longitude\": 94.9,\n  \"otp\": \"123456\",\n  \"role\": \"manager\",\n  \"managerInviteCode\": \"nope\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 403\", () => pm.response.to.have.status(403));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Send OTP (manager)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/send-otp",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"manager{{run}}@example.com\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Register (manager)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/register",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Factory Manager\",\n  \"email\": \"manager{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\",\n  \"ph_number\": \"+9190{{run}}\",\n  \"latitude\": 27.4728,\n  \"longitude\": 94.9042,\n  \"otp\": \"{{otp}}\",\n  \"role\": \"manager\",\n  \"managerInviteCode\": \"{{inviteCode}}\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"managerToken\", d.accessToken);",
+         "pm.collectionVariables.set(\"managerUserId\", d.user.user_id);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "// With the mock server the OTP is fetched automatically. Against real Resend, clear mockUrl and set \"otp\" by hand.",
+         "const mock = pm.variables.get(\"mockUrl\");",
+         "if (mock) pm.sendRequest(mock + \"/__test/otp?email=\" + encodeURIComponent(pm.variables.replaceIn(\"manager{{run}}@example.com\")), (e, r) => pm.collectionVariables.set(\"otp\", r.json().otp));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Send OTP (stg1)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/send-otp",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"stg1{{run}}@example.com\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Register (stg1)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/register",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Biren Das\",\n  \"email\": \"stg1{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\",\n  \"ph_number\": \"+9191{{run}}\",\n  \"latitude\": 27.4738,\n  \"longitude\": 94.9042,\n  \"otp\": \"{{otp}}\",\n  \"role\": \"stg\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"stg1Token\", d.accessToken);",
+         "pm.collectionVariables.set(\"stg1UserId\", d.user.user_id);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "// With the mock server the OTP is fetched automatically. Against real Resend, clear mockUrl and set \"otp\" by hand.",
+         "const mock = pm.variables.get(\"mockUrl\");",
+         "if (mock) pm.sendRequest(mock + \"/__test/otp?email=\" + encodeURIComponent(pm.variables.replaceIn(\"stg1{{run}}@example.com\")), (e, r) => pm.collectionVariables.set(\"otp\", r.json().otp));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Send OTP (stg2)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/send-otp",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"stg2{{run}}@example.com\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Register (stg2)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/register",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Rupa Gogoi\",\n  \"email\": \"stg2{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\",\n  \"ph_number\": \"+9192{{run}}\",\n  \"latitude\": 27.4768,\n  \"longitude\": 94.9042,\n  \"otp\": \"{{otp}}\",\n  \"role\": \"stg\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"stg2Token\", d.accessToken);",
+         "pm.collectionVariables.set(\"stg2UserId\", d.user.user_id);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "// With the mock server the OTP is fetched automatically. Against real Resend, clear mockUrl and set \"otp\" by hand.",
+         "const mock = pm.variables.get(\"mockUrl\");",
+         "if (mock) pm.sendRequest(mock + \"/__test/otp?email=\" + encodeURIComponent(pm.variables.replaceIn(\"stg2{{run}}@example.com\")), (e, r) => pm.collectionVariables.set(\"otp\", r.json().otp));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Send OTP (driver1)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/send-otp",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"driver1{{run}}@example.com\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Register (driver1)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/register",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Dipen Bora\",\n  \"email\": \"driver1{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\",\n  \"ph_number\": \"+9193{{run}}\",\n  \"latitude\": 27.4748,\n  \"longitude\": 94.9042,\n  \"otp\": \"{{otp}}\",\n  \"role\": \"driver\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"driver1Token\", d.accessToken);",
+         "pm.collectionVariables.set(\"driver1UserId\", d.user.user_id);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "// With the mock server the OTP is fetched automatically. Against real Resend, clear mockUrl and set \"otp\" by hand.",
+         "const mock = pm.variables.get(\"mockUrl\");",
+         "if (mock) pm.sendRequest(mock + \"/__test/otp?email=\" + encodeURIComponent(pm.variables.replaceIn(\"driver1{{run}}@example.com\")), (e, r) => pm.collectionVariables.set(\"otp\", r.json().otp));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Send OTP (driver2)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/send-otp",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"driver2{{run}}@example.com\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Register (driver2)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/register",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Manoj Saikia\",\n  \"email\": \"driver2{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\",\n  \"ph_number\": \"+9194{{run}}\",\n  \"latitude\": 27.4928,\n  \"longitude\": 94.9042,\n  \"otp\": \"{{otp}}\",\n  \"role\": \"driver\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"driver2Token\", d.accessToken);",
+         "pm.collectionVariables.set(\"driver2UserId\", d.user.user_id);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "// With the mock server the OTP is fetched automatically. Against real Resend, clear mockUrl and set \"otp\" by hand.",
+         "const mock = pm.variables.get(\"mockUrl\");",
+         "if (mock) pm.sendRequest(mock + \"/__test/otp?email=\" + encodeURIComponent(pm.variables.replaceIn(\"driver2{{run}}@example.com\")), (e, r) => pm.collectionVariables.set(\"otp\", r.json().otp));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Duplicate registration",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/register",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"name\": \"Biren Das\",\n  \"email\": \"stg1{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\",\n  \"ph_number\": \"+9191{{run}}\",\n  \"latitude\": 27.47,\n  \"longitude\": 94.9,\n  \"otp\": \"000000\",\n  \"role\": \"stg\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 409\", () => pm.response.to.have.status(409));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "2. Verification",
+   "item": [
+    {
+     "name": "Manager uploads factory licence",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/manager/verification/verify-manager",
+      "body": {
+       "mode": "formdata",
+       "formdata": [
+        {
+         "key": "doc",
+         "type": "file",
+         "src": "sample-license.pdf",
+         "contentType": "application/pdf"
+        }
+       ]
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "// Attach any small PDF to the 'doc' field if Postman cannot find sample-license.pdf"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Approve licence (test helper)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{mockUrl}}/__test/approve-manager",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"manager{{run}}@example.com\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Start DigiLocker (stg1)",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/verification/digilocker/auth?selectedDocType=PAN"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 302\", () => pm.response.to.have.status(302));",
+         "pm.collectionVariables.set(\"sessionId\", pm.response.headers.get(\"Location\").split(\"session_id=\")[1]);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.sendRequest({url: pm.variables.get(\"mockUrl\") + \"/__test/digilocker-name\", method: \"POST\", header: {\"Content-Type\": \"application/json\"}, body: {mode: \"raw\", raw: JSON.stringify({name: \"Biren Das\"})}}, () => {});"
+        ]
+       }
+      }
+     ],
+     "protocolProfileBehavior": {
+      "followRedirects": false
+     }
+    },
+    {
+     "name": "DigiLocker callback (stg1)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": "{{baseUrl}}/verification/digilocker/callback?session_id={{sessionId}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Start DigiLocker (stg2)",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg2Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/verification/digilocker/auth?selectedDocType=PAN"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 302\", () => pm.response.to.have.status(302));",
+         "pm.collectionVariables.set(\"sessionId\", pm.response.headers.get(\"Location\").split(\"session_id=\")[1]);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.sendRequest({url: pm.variables.get(\"mockUrl\") + \"/__test/digilocker-name\", method: \"POST\", header: {\"Content-Type\": \"application/json\"}, body: {mode: \"raw\", raw: JSON.stringify({name: \"Rupa Gogoi\"})}}, () => {});"
+        ]
+       }
+      }
+     ],
+     "protocolProfileBehavior": {
+      "followRedirects": false
+     }
+    },
+    {
+     "name": "DigiLocker callback (stg2)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": "{{baseUrl}}/verification/digilocker/callback?session_id={{sessionId}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Start DigiLocker (driver1)",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/verification/digilocker/auth?selectedDocType=DRIVING_LICENSE"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 302\", () => pm.response.to.have.status(302));",
+         "pm.collectionVariables.set(\"sessionId\", pm.response.headers.get(\"Location\").split(\"session_id=\")[1]);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.sendRequest({url: pm.variables.get(\"mockUrl\") + \"/__test/digilocker-name\", method: \"POST\", header: {\"Content-Type\": \"application/json\"}, body: {mode: \"raw\", raw: JSON.stringify({name: \"Dipen Bora\"})}}, () => {});"
+        ]
+       }
+      }
+     ],
+     "protocolProfileBehavior": {
+      "followRedirects": false
+     }
+    },
+    {
+     "name": "DigiLocker callback (driver1)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": "{{baseUrl}}/verification/digilocker/callback?session_id={{sessionId}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Start DigiLocker (driver2)",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver2Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/verification/digilocker/auth?selectedDocType=DRIVING_LICENSE"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 302\", () => pm.response.to.have.status(302));",
+         "pm.collectionVariables.set(\"sessionId\", pm.response.headers.get(\"Location\").split(\"session_id=\")[1]);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.sendRequest({url: pm.variables.get(\"mockUrl\") + \"/__test/digilocker-name\", method: \"POST\", header: {\"Content-Type\": \"application/json\"}, body: {mode: \"raw\", raw: JSON.stringify({name: \"Manoj Saikia\"})}}, () => {});"
+        ]
+       }
+      }
+     ],
+     "protocolProfileBehavior": {
+      "followRedirects": false
+     }
+    },
+    {
+     "name": "DigiLocker callback (driver2)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": "{{baseUrl}}/verification/digilocker/callback?session_id={{sessionId}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "3. Joining a factory",
+   "item": [
+    {
+     "name": "Nearby factories",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/request/list-nearby-factories"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "const mine = d.map(f => f.manager_id);",
+         "pm.collectionVariables.set(\"managerId\", Math.max(...mine));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Send join request (driver1)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/create",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"managerId\": {{managerId}} }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Send join request (driver2)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver2Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/create",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"managerId\": {{managerId}} }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Send join request (stg1)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/create",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"managerId\": {{managerId}} }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Send join request (stg2)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg2Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/create",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"managerId\": {{managerId}} }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Manager lists pending requests",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/request/pending"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"4 pending requests\", () => { pm.expect(d).to.have.length(4); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Accept (driver1)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/update-request-status",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"userId\": {{driver1UserId}}, \"role\": \"driver\", \"status\": \"ACCEPTED\" }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Accept (driver2)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/update-request-status",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"userId\": {{driver2UserId}}, \"role\": \"driver\", \"status\": \"ACCEPTED\" }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Accept (stg1)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/update-request-status",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"userId\": {{stg1UserId}}, \"role\": \"stg\", \"status\": \"ACCEPTED\" }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"nearest driver assigned\", () => { pm.expect(d.assignedDriver.driver_user_id).to.eql(Number(pm.collectionVariables.get(\"driver1UserId\"))); });",
+         "pm.collectionVariables.set(\"stg1Id\", pm.response.json().data.queryData.stg_id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Accept (stg2)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/update-request-status",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"userId\": {{stg2UserId}}, \"role\": \"stg\", \"status\": \"ACCEPTED\" }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"nearest driver assigned\", () => { pm.expect(d.assignedDriver.driver_user_id).to.eql(Number(pm.collectionVariables.get(\"driver1UserId\"))); });",
+         "pm.collectionVariables.set(\"stg2Id\", pm.response.json().data.queryData.stg_id);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver cancels an assignment",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/logistic/update-dsa-status/{{stg1Id}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Manager re-assigns a driver",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/assign-driver",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"stgUserId\": {{stg1UserId}} }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Second active assignment is refused",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/request/assign-driver",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"stgUserId\": {{stg1UserId}} }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 409\", () => pm.response.to.have.status(409));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "4. Pickup (online and offline)",
+   "item": [
+    {
+     "name": "Optimized route",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/logistic/get-optimized-route"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"two pickups\", () => { pm.expect(d.allocatedStgs).to.have.length(2); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "STG1 logs a batch online (100 kg)",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/create-daily-payload",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"gross_weight\": 102, \"net_weight\": 100, \"quality_grade\": \"FINE\", \"pluckingTime\": \"{{pluckedAt}}\" }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"p1\", d.payload_id);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.collectionVariables.set(\"pluckedAt\", new Date(Date.now() - 90*60000).toISOString());"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Future plucking time is refused",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/create-daily-payload",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"gross_weight\": 5, \"net_weight\": 4, \"pluckingTime\": \"2099-01-01T00:00:00Z\" }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 400\", () => pm.response.to.have.status(400));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "STG2 gets signing key",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg2Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/signing-key"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"deviceKey\", d.key);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Offline sync: one good, one tampered",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg2Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/sync",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"batches\": [ {{signedBatch}}, {{tamperedBatch}} ] }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"tampered batch rejected\", () => { pm.expect(d.results.map(r => r.outcome)).to.eql([\"CREATED\",\"REJECTED\"]); });",
+         "pm.collectionVariables.set(\"p2\", pm.response.json().data.results[0].payloadId);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "const b = {clientBatchId: \"batch-\" + pm.collectionVariables.get(\"run\"), tagCode: \"TAG-8822\", grossWeight: 203, netWeight: 200, qualityGrade: \"STANDARD\", pluckedAt: new Date(Date.now() - 45*60000).toISOString()};",
+         "const msg = [b.clientBatchId, pm.collectionVariables.get(\"stg2UserId\"), b.tagCode, b.grossWeight.toFixed(2), b.netWeight.toFixed(2), b.qualityGrade, b.pluckedAt].join(\"|\");",
+         "b.signature = CryptoJS.HmacSHA256(msg, pm.collectionVariables.get(\"deviceKey\")).toString();",
+         "pm.collectionVariables.set(\"signedBatch\", JSON.stringify(b));",
+         "pm.collectionVariables.set(\"tamperedBatch\", JSON.stringify({...b, clientBatchId: b.clientBatchId + \"-x\", netWeight: 203}));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Offline sync retry is idempotent",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg2Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/sync",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"batches\": [ {{signedBatch}} ] }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"duplicate detected\", () => { pm.expect(d.results[0].outcome).to.eql(\"DUPLICATE\"); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver lists payloads",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/payload"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"two payloads\", () => { pm.expect(d).to.have.length(2); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Cannot collect before weighing",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/update-payload-status/{{p1}}",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"status\": \"COLLECTED\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 409\", () => pm.response.to.have.status(409));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver weighs batch 1",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/confirm-payload-weight/{{p1}}",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"gross_weight\": 100.5,\n  \"net_weight\": 98.5\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver collects batch 1",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/update-payload-status/{{p1}}",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"status\": \"COLLECTED\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver weighs batch 2",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/confirm-payload-weight/{{p2}}",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"gross_weight\": 204.5,\n  \"net_weight\": 201.5\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver collects batch 2",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/update-payload-status/{{p2}}",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"status\": \"COLLECTED\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver cannot mark DELIVERED",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/update-payload-status/{{p1}}",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"status\": \"DELIVERED\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 400\", () => pm.response.to.have.status(400));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Manager unified documents",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/logistic/get-unified-docs"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"one row per grower\", () => { pm.expect(d).to.have.length(2); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Set vehicle capacity to 400 kg",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/logistic/vehicle-capacity",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"capacityKg\": 400\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Over 85% capacity moves grower to driver2",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/create-daily-payload",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"gross_weight\": 100, \"net_weight\": 98, \"pluckingTime\": \"{{pluckedAt}}\" }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"p3\", d.payload_id);"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.collectionVariables.set(\"pluckedAt\", new Date(Date.now() - 30*60000).toISOString());"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver2 sees the moved batch",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver2Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/payload"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"one batch\", () => { pm.expect(d).to.have.length(1); });"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "5. Master trip, invoice, payment, split",
+   "item": [
+    {
+     "name": "STG1 saves UPI payout account",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/account",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"accountHolderName\": \"Biren Das\",\n  \"upiId\": \"biren@upi\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"UPI id is masked\", () => { pm.expect(d.account).to.not.include(\"biren@\"); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver1 saves bank payout account",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/account",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"accountHolderName\": \"Dipen Bora\",\n  \"accountNumber\": \"9182301928301\",\n  \"ifsc\": \"SBIN0001234\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver creates master trip",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"trip1\", d.trip.trip_id);",
+         "pm.collectionVariables.set(\"qr1\", d.qr);",
+         "pm.test(\"300 kg consolidated\", () => pm.expect(Number(d.trip.total_weight_kg)).to.eql(300));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Manager scans master QR",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/scan",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"qr\": \"{{qr1}}\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"batches unpacked, signature verified\", () => { pm.expect(d.batches).to.have.length(2); pm.expect(d.batches[1].signatureVerified).to.eql(true); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Tampered QR is refused",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/scan",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"qr\": \"{{qr1}}x\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 400\", () => pm.response.to.have.status(400));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Cannot pay before receiving",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip1}}/pay"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 409\", () => pm.response.to.have.status(409));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Factory receives trip",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip1}}/receive",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"qr\": \"{{qr1}}\", \"buyingRatePerKg\": 20, \"driverFreightFee\": 600 }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"invoice is Rs 6600\", () => { pm.expect(Number(d.trip.invoice_total_paise)).to.eql(660000); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Receiving twice is refused",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip1}}/receive",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"qr\": \"{{qr1}}\", \"buyingRatePerKg\": 20, \"driverFreightFee\": 600 }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 409\", () => pm.response.to.have.status(409));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Create payment order",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip1}}/pay"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"orderId\", d.orderId);",
+         "pm.collectionVariables.set(\"amount\", d.amountPaise);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Paying again returns the same order",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip1}}/pay"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"same order\", () => { pm.expect(d.orderId).to.eql(pm.collectionVariables.get(\"orderId\")); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Webhook with wrong amount is ignored",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "x-razorpay-signature",
+        "value": "{{hookSig}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/webhook",
+      "body": {
+       "mode": "raw",
+       "raw": "{{hookBody}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "const body = pm.variables.replaceIn(\"{\\\"event\\\":\\\"payment.captured\\\",\\\"payload\\\":{\\\"payment\\\":{\\\"entity\\\":{\\\"id\\\":\\\"pay_bad{{run}}\\\",\\\"order_id\\\":\\\"{{orderId}}\\\",\\\"amount\\\":100,\\\"currency\\\":\\\"INR\\\"}}}}\");",
+         "pm.collectionVariables.set(\"hookBody\", body);",
+         "pm.collectionVariables.set(\"hookSig\", CryptoJS.HmacSHA256(body, pm.variables.get(\"webhookSecret\")).toString());"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Order still unpaid",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip1}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"still RECEIVED\", () => { pm.expect(d.trip.status).to.eql(\"RECEIVED\"); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Payment captured webhook",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "x-razorpay-signature",
+        "value": "{{hookSig}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/webhook",
+      "body": {
+       "mode": "raw",
+       "raw": "{{hookBody}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "const body = pm.variables.replaceIn(\"{\\\"event\\\":\\\"payment.captured\\\",\\\"payload\\\":{\\\"payment\\\":{\\\"entity\\\":{\\\"id\\\":\\\"pay_{{run}}a\\\",\\\"order_id\\\":\\\"{{orderId}}\\\",\\\"amount\\\":{{amount}},\\\"currency\\\":\\\"INR\\\"}}}}\");",
+         "pm.collectionVariables.set(\"hookBody\", body);",
+         "pm.collectionVariables.set(\"hookSig\", CryptoJS.HmacSHA256(body, pm.variables.get(\"webhookSecret\")).toString());"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Duplicate webhook is harmless",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "x-razorpay-signature",
+        "value": "{{hookSig}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/webhook",
+      "body": {
+       "mode": "raw",
+       "raw": "{{hookBody}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Split is correct; no-account payout on hold",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip1}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "const by = (u) => d.payouts.find(p => p.user_id === Number(pm.collectionVariables.get(u + \"UserId\")));",
+         "pm.test(\"shares\", () => { pm.expect(Number(by(\"stg1\").amount)).to.eql(1940.45); pm.expect(Number(by(\"stg2\").amount)).to.eql(3969.55); pm.expect(Number(by(\"driver1\").amount)).to.eql(600); });",
+         "pm.test(\"stg2 on hold\", () => pm.expect(by(\"stg2\").status).to.eql(\"ON_HOLD\"));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "setTimeout(() => {}, 700);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "STG2 adds payout account",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg2Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/account",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"accountHolderName\": \"Rupa Gogoi\",\n  \"upiId\": \"rupa@upi\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Payout processed webhook 1",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "x-razorpay-signature",
+        "value": "{{hookSig}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/webhook",
+      "body": {
+       "mode": "raw",
+       "raw": "{{hookBody}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "setTimeout(() => pm.sendRequest(pm.variables.get(\"mockUrl\") + \"/__test/payouts\", (e, r) => {",
+         "  const p = r.json().slice(-3)[0];",
+         "  const body = JSON.stringify({event: \"payout.processed\", payload: {payout: {entity: {id: p.id, status: \"processed\", reference_id: p.reference_id}}}});",
+         "  pm.collectionVariables.set(\"hookBody\", body);",
+         "  pm.collectionVariables.set(\"hookSig\", CryptoJS.HmacSHA256(body, pm.variables.get(\"webhookSecret\")).toString());",
+         "}), 700);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Payout processed webhook 2",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "x-razorpay-signature",
+        "value": "{{hookSig}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/webhook",
+      "body": {
+       "mode": "raw",
+       "raw": "{{hookBody}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "setTimeout(() => pm.sendRequest(pm.variables.get(\"mockUrl\") + \"/__test/payouts\", (e, r) => {",
+         "  const p = r.json().slice(-3)[1];",
+         "  const body = JSON.stringify({event: \"payout.processed\", payload: {payout: {entity: {id: p.id, status: \"processed\", reference_id: p.reference_id}}}});",
+         "  pm.collectionVariables.set(\"hookBody\", body);",
+         "  pm.collectionVariables.set(\"hookSig\", CryptoJS.HmacSHA256(body, pm.variables.get(\"webhookSecret\")).toString());",
+         "}), 700);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Payout processed webhook 3",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "x-razorpay-signature",
+        "value": "{{hookSig}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/webhook",
+      "body": {
+       "mode": "raw",
+       "raw": "{{hookBody}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "setTimeout(() => pm.sendRequest(pm.variables.get(\"mockUrl\") + \"/__test/payouts\", (e, r) => {",
+         "  const p = r.json().slice(-3)[2];",
+         "  const body = JSON.stringify({event: \"payout.processed\", payload: {payout: {entity: {id: p.id, status: \"processed\", reference_id: p.reference_id}}}});",
+         "  pm.collectionVariables.set(\"hookBody\", body);",
+         "  pm.collectionVariables.set(\"hookSig\", CryptoJS.HmacSHA256(body, pm.variables.get(\"webhookSecret\")).toString());",
+         "}), 700);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Trip is SETTLED",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip1}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"settled\", () => { pm.expect(d.trip.status).to.eql(\"SETTLED\"); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Grower payout history",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/me"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"paid\", () => { pm.expect(d[0].status).to.eql(\"PAID\"); pm.expect(Number(d[0].net_amount)).to.eql(1940.45); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Grower sees only own batches",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip1}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"own data only\", () => { pm.expect(d.batches).to.have.length(1); pm.expect(d.payouts).to.have.length(1); });"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "6. Partial rejection and payout retry",
+   "item": [
+    {
+     "name": "Driver2 weighs",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver2Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/confirm-payload-weight/{{p3}}",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"gross_weight\": 101,\n  \"net_weight\": 100\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver2 collects",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver2Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payload/update-payload-status/{{p3}}",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"status\": \"COLLECTED\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Driver2 creates trip",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{driver2Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"trip2\", d.trip.trip_id);",
+         "pm.collectionVariables.set(\"qr2\", d.qr);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Factory accepts 80 kg at 0.9 quality",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip2}}/receive",
+      "body": {
+       "mode": "raw",
+       "raw": "{ \"qr\": \"{{qr2}}\", \"buyingRatePerKg\": 20, \"driverFreightFee\": 0, \"adjustments\": [ { \"payloadId\": {{p3}}, \"acceptedWeightKg\": 80, \"qualityMultiplier\": 0.9 } ] }"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"scaled invoice\", () => { pm.expect(Number(d.trip.invoice_total_paise)).to.eql(144000); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Create payment order",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip2}}/pay"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"orderId\", d.orderId);",
+         "pm.collectionVariables.set(\"amount\", d.amountPaise);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Payment webhook; gateway rejects the payout",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "x-razorpay-signature",
+        "value": "{{hookSig}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/payments/webhook",
+      "body": {
+       "mode": "raw",
+       "raw": "{{hookBody}}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.sendRequest({url: pm.variables.get(\"mockUrl\") + \"/__test/fail-next-payout\", method: \"POST\", header: {\"Content-Type\": \"application/json\"}, body: {mode: \"raw\", raw: JSON.stringify({})}}, () => {});",
+         "const body = pm.variables.replaceIn(\"{\\\"event\\\":\\\"payment.captured\\\",\\\"payload\\\":{\\\"payment\\\":{\\\"entity\\\":{\\\"id\\\":\\\"pay_{{run}}b\\\",\\\"order_id\\\":\\\"{{orderId}}\\\",\\\"amount\\\":{{amount}},\\\"currency\\\":\\\"INR\\\"}}}}\");",
+         "pm.collectionVariables.set(\"hookBody\", body);",
+         "pm.collectionVariables.set(\"hookSig\", CryptoJS.HmacSHA256(body, pm.variables.get(\"webhookSecret\")).toString());"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Payout shows FAILED",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip2}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"failed\", () => { pm.expect(d.payouts[0].status).to.eql(\"FAILED\"); });"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "setTimeout(() => {}, 700);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Manager retries payouts",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/trips/{{trip2}}/retry-payouts"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.test(\"resent\", () => { pm.expect(d[0].status).to.eql(\"PROCESSING\"); });"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Completing an already completed assignment",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{managerToken}}"
+       }
+      ],
+      "url": "{{baseUrl}}/logistic/update-dsa-status/{{stg2Id}}"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 404\", () => pm.response.to.have.status(404));"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "name": "7. Session and profile",
+   "item": [
+    {
+     "name": "Current user",
+     "request": {
+      "method": "GET",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/users/current-user"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Avatar upload URL",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/users/upload",
+      "body": {
+       "mode": "formdata",
+       "formdata": [
+        {
+         "key": "profile",
+         "type": "file",
+         "src": "sample-avatar.png",
+         "contentType": "image/png"
+        }
+       ]
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 201\", () => pm.response.to.have.status(201));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Update avatar URL",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/update-avatar",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"fileUrl\": \"https://example.com/a.png\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Login",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/login",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"stg1{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"stg1Token\", d.accessToken);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Refresh token",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": "{{baseUrl}}/users/refresh-token"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Reset password",
+     "request": {
+      "method": "PATCH",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       },
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/reset-password",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"currentPassword\": \"Passw0rd!23\",\n  \"newPassword\": \"N3wPassw0rd!\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Old password fails",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/login",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"stg1{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Login with new password",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/login",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"stg1{{run}}@example.com\",\n  \"password\": \"N3wPassw0rd!\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+         "const d = pm.response.json().data;",
+         "pm.collectionVariables.set(\"stg1Token\", d.accessToken);"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Logout",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Authorization",
+        "value": "Bearer {{stg1Token}}"
+       }
+      ],
+      "url": "{{baseUrl}}/users/logout"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Refresh after logout fails",
+     "request": {
+      "method": "POST",
+      "header": [],
+      "url": "{{baseUrl}}/users/refresh-token"
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 401\", () => pm.response.to.have.status(401));"
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "name": "Mobile client (no Origin, no cookie) is accepted",
+     "request": {
+      "method": "POST",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json"
+       }
+      ],
+      "url": "{{baseUrl}}/users/login",
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"email\": \"stg2{{run}}@example.com\",\n  \"password\": \"Passw0rd!23\"\n}"
+      }
+     },
+     "event": [
+      {
+       "listen": "test",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.test(\"status 200\", () => pm.response.to.have.status(200));"
+        ]
+       }
+      },
+      {
+       "listen": "prerequest",
+       "script": {
+        "type": "text/javascript",
+        "exec": [
+         "pm.cookies.jar().clear(pm.variables.get(\"baseUrl\"), () => {}); pm.request.headers.remove(\"Origin\");"
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
