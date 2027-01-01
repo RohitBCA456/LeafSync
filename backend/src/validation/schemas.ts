@@ -52,7 +52,9 @@ export const payloadSchema = z
     net_weight: weight,
     quality_grade: z.preprocess(upper, z.enum(["FINE", "FINE_PLUS", "STANDARD"]).default("STANDARD")),
     status: z.preprocess(upper, z.literal("IN_TRANSIT").default("IN_TRANSIT")),
-    pluckingTime: z.iso.datetime({ offset: true, local: true }),
+    pluckingTime: z.iso
+      .datetime({ offset: true, local: true })
+      .refine((v) => Date.parse(v) <= Date.now() + 5 * 60 * 1000, "pluckingTime cannot be in the future"),
   })
   .refine((v) => v.net_weight <= v.gross_weight, {
     message: "net_weight cannot exceed gross_weight",
@@ -60,7 +62,7 @@ export const payloadSchema = z
   });
 
 export const payloadStatusSchema = z.object({
-  status: z.preprocess(upper, z.enum(["COLLECTED", "DELIVERED"])),
+  status: z.preprocess(upper, z.literal("COLLECTED", { error: "Drivers can only set COLLECTED; delivery is confirmed by the factory" })),
 });
 export const driverPayloadWeightSchema = z
   .object({ gross_weight: weight, net_weight: weight })
@@ -80,3 +82,52 @@ export const updateRequestSchema = z.object({
 
 export const locationSchema = z.object({ latitude, longitude });
 export const tripSchema = z.object({ tripId: id });
+
+const rupees = z.coerce
+  .number()
+  .min(0)
+  .max(1_000_000)
+  .refine((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6, "At most 2 decimal places");
+
+export const syncSchema = z.object({ batches: z.array(z.unknown()).min(1).max(100) });
+export const signedBatchSchema = z
+  .object({
+    clientBatchId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    tagCode: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+    grossWeight: z.number().positive().max(999999.99),
+    netWeight: z.number().positive().max(999999.99),
+    qualityGrade: z.enum(["FINE", "FINE_PLUS", "STANDARD"]),
+    pluckedAt: z.iso.datetime({ offset: true }),
+    signature: z.string().regex(/^[a-fA-F0-9]{64}$/),
+  })
+  .refine((v) => v.netWeight <= v.grossWeight, { message: "netWeight cannot exceed grossWeight", path: ["netWeight"] });
+
+export const tripParamsSchema = z.object({ tripId: id });
+export const scanSchema = z.object({ qr: z.string().min(1).max(500) });
+export const receiveSchema = z.object({
+  qr: z.string().min(1).max(500),
+  buyingRatePerKg: rupees.refine((v) => v > 0, "Must be greater than 0"),
+  driverFreightFee: rupees,
+  adjustments: z
+    .array(
+      z.object({
+        payloadId: id,
+        acceptedWeightKg: z.number().min(0).max(999999.99).optional(),
+        qualityMultiplier: z.number().min(0).max(1).optional(),
+      }),
+    )
+    .max(500)
+    .default([]),
+});
+export const payoutAccountSchema = z.union([
+  z.strictObject({
+    accountHolderName: z.string().trim().min(3).max(100),
+    upiId: z.string().trim().regex(/^[\w.-]{2,}@[A-Za-z]{2,}$/, "Invalid UPI ID"),
+  }),
+  z.strictObject({
+    accountHolderName: z.string().trim().min(3).max(100),
+    accountNumber: z.string().regex(/^\d{6,18}$/, "Invalid account number"),
+    ifsc: z.string().trim().toUpperCase().regex(/^[A-Z]{4}0[A-Z0-9]{6}$/, "Invalid IFSC code"),
+  }),
+]);
+export const capacitySchema = z.object({ capacityKg: z.coerce.number().min(50).max(20000) });

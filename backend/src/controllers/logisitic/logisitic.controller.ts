@@ -7,7 +7,7 @@ import { ApiResponse } from "../../utilities/ApiResponse.js";
 import { asyncHandler } from "../../utilities/asyncHandler.util.js";
 import { Request, Response, NextFunction } from "express";
 
-import { parse, stgParamsSchema } from "../../validation/schemas.js";
+import { capacitySchema, parse, stgParamsSchema } from "../../validation/schemas.js";
 import { clearDriverRoute, routeKey, unifiedDocsKey } from "../../services/cache.service.js";
 
 const ROUTE_CACHE_TTL = 3600;
@@ -282,12 +282,15 @@ export const getUnifiedDocs = asyncHandler(
     } else {
       const unifiedDocsQuery = await pool.query(
         `
-       SELECT u.name, u.email, u.ph_number, s.stg_id, u.role
+       SELECT u.name, u.email, u.ph_number, s.stg_id, u.role,
+              COUNT(*)::int AS payload_count,
+              SUM(dlp.driver_net_weight) AS total_net_weight
         FROM daily_leaf_payloads dlp
       JOIN stg s ON dlp.stg_id = s.stg_id
       JOIN users u ON s.user_id = u.user_id
         WHERE dlp.manager_id = $1 
-          AND dlp.status = 'COLLECTED';
+          AND dlp.status = 'COLLECTED'
+        GROUP BY u.user_id, s.stg_id;
       `,
         [manager_id],
       );
@@ -310,5 +313,23 @@ export const getUnifiedDocs = asyncHandler(
           ),
         );
     }
+  },
+);
+
+export const updateVehicleCapacity = asyncHandler(
+  async (req: Request, res: Response, next: NextFunction) => {
+    if (req.user?.role !== "driver") {
+      return next(new ApiError(403, "Only drivers have a vehicle"));
+    }
+    const { capacityKg } = parse(capacitySchema, req.body);
+    const result = await pool.query(
+      `UPDATE driver SET vehicle_capacity_kg = $1, updated_at = NOW() WHERE user_id = $2
+       RETURNING vehicle_capacity_kg;`,
+      [capacityKg, req.user.userId],
+    );
+    if (!result.rowCount) {
+      return next(new ApiError(404, "Driver profile not found; verify your licence first"));
+    }
+    return res.status(200).json(new ApiResponse(200, result.rows[0], "Vehicle capacity updated"));
   },
 );

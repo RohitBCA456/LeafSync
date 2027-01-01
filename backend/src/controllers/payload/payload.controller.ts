@@ -11,7 +11,9 @@ import {
   payloadStatusSchema,
   driverPayloadWeightSchema,
 } from "../../validation/schemas.js";
-import { clearUnifiedDocs } from "../../services/cache.service.js";
+import { clearDriverRoute, clearUnifiedDocs } from "../../services/cache.service.js";
+import { assignmentWithRoom, loadSql } from "../../services/assignment.service.js";
+import { inTransaction } from "../../utilities/transaction.util.js";
 
 export const dailyPayloadCreator = asyncHandler(
   async (
@@ -34,65 +36,30 @@ export const dailyPayloadCreator = asyncHandler(
       pluckingTime,
     } = parse(payloadSchema, req.body);
 
-    const assignmentQuery = await pool.query(
-      `
-  SELECT 
-    s.stg_id,
-    dsa.assignment_id, 
-    dsa.driver_id, 
-    dsa.manager_id 
-  FROM stg s
-  JOIN driver_stg_assignments dsa ON s.stg_id = dsa.stg_id AND dsa.status = 'ACTIVE'
-  WHERE s.user_id = $1
-  LIMIT 1;
-  `,
-      [userId],
-    );
+    const { row, reassignedFrom, driverUserId } = await inTransaction(async (client) => {
+      const a = await assignmentWithRoom(client, userId, gross_weight);
+      const inserted = await client.query(
+        `INSERT INTO daily_leaf_payloads
+           (assignment_id, stg_id, driver_id, manager_id, gross_weight, net_weight,
+            quality_grade, plucking_time, collected_at, status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9)
+         RETURNING *;`,
+        [a.assignment_id, a.stg_id, a.driver_id, a.manager_id, gross_weight, net_weight,
+         quality_grade, pluckingTime, status],
+      );
+      return { row: inserted.rows[0], reassignedFrom: a.reassignedFrom, driverUserId: a.driver_user_id };
+    });
 
-    const assignment = assignmentQuery.rows[0];
-
-    if (!assignment) {
-      return next(new ApiError(404, "No active assignment found for this STG"));
+    if (reassignedFrom) {
+      await Promise.all([clearDriverRoute(reassignedFrom), clearDriverRoute(driverUserId)]);
     }
-
-    const { assignment_id, driver_id, manager_id } = assignment;
-
-    const insertQuery = await pool.query(
-      `
-      INSERT INTO daily_leaf_payloads(
-      assignment_id,
-      stg_id,
-      driver_id,
-      manager_id,
-      gross_weight,
-      net_weight,
-      quality_grade,
-      plucking_time,
-      collected_at,
-      status
-      )
-      VALUES($1, $2, $3, $4, $5, $6, $7, $8, NOW(), $9)
-      RETURNING *;
-      `,
-      [
-        assignment_id,
-        assignment.stg_id,
-        driver_id,
-        manager_id,
-        gross_weight,
-        net_weight,
-        quality_grade,
-        pluckingTime,
-        status,
-      ],
-    );
 
     return res
       .status(201)
       .json(
         new ApiResponse(
           201,
-          insertQuery.rows[0],
+          row,
           "Daily payload created successfully",
         ),
       );
@@ -100,7 +67,7 @@ export const dailyPayloadCreator = asyncHandler(
 );
 
 // Status only moves forward, one step at a time
-const PREVIOUS_STATUS = { COLLECTED: "IN_TRANSIT", DELIVERED: "COLLECTED" } as const;
+const PREVIOUS_STATUS = { COLLECTED: "IN_TRANSIT" } as const;
 
 export const updatePayloadStatus = asyncHandler(
   async (
@@ -121,9 +88,7 @@ export const updatePayloadStatus = asyncHandler(
     const updateQuery = await pool.query(
       `
       UPDATE daily_leaf_payloads
-      SET status = $1::status,
-          gross_weight = CASE WHEN $1::status = 'COLLECTED' THEN driver_gross_weight ELSE gross_weight END,
-          net_weight = CASE WHEN $1::status = 'COLLECTED' THEN driver_net_weight ELSE net_weight END
+      SET status = $1::status
       WHERE payload_id = $2
         AND status = $4
         AND driver_id = (SELECT driver_id FROM driver WHERE user_id = $3)
@@ -168,6 +133,19 @@ export const confirmPayloadWeight = asyncHandler(
       driverPayloadWeightSchema,
       req.body,
     );
+
+    // The scale reading must still fit on the truck
+    const capacity = await pool.query(
+      `SELECT d.vehicle_capacity_kg,
+              ${loadSql("d.driver_id")} - COALESCE(x.driver_gross_weight, x.gross_weight) AS other_kg
+       FROM driver d JOIN daily_leaf_payloads x ON x.driver_id = d.driver_id
+       WHERE d.user_id = $1 AND x.payload_id = $2 AND x.status = 'IN_TRANSIT';`,
+      [userId, payloadId],
+    );
+    const truck = capacity.rows[0];
+    if (truck && Number(truck.other_kg) + gross_weight > Number(truck.vehicle_capacity_kg)) {
+      return next(new ApiError(409, "This weight exceeds the vehicle capacity"));
+    }
 
     const payloadQuery = await pool.query(
       `
