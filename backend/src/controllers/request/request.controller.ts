@@ -12,6 +12,7 @@ import {
 } from "../../validation/schemas.js";
 import { clearDriverRoute } from "../../services/cache.service.js";
 import { PoolClient } from "pg";
+import { assignNearestDriver } from "../../services/assignment.service.js";
 
 type FactoryResponse = {
   manager_id: number;
@@ -189,43 +190,43 @@ const getManagerId = async (userId: number): Promise<number> => {
   return result.rows[0].manager_id;
 };
 
-// Assigns the nearest accepted driver (within 10 km) to an accepted STG
-const assignNearestDriver = async (
-  client: PoolClient,
-  stgUserId: number,
-  stgId: number,
-  managerId: number,
-) => {
-  const nearest = await client.query(
-    `SELECT d.driver_id, d.user_id,
-            ST_Distance(u.location, t.location) AS distance_meters
-     FROM driver d
-     JOIN users u ON d.user_id = u.user_id
-     JOIN users t ON t.user_id = $1
-     WHERE d.doc_verification_status = 'VERIFIED'
-       AND d.request_status = 'ACCEPTED'
-       AND d.requested_garden_manager_id = $2
-       AND ST_DWithin(u.location, t.location, 10000)
-     ORDER BY distance_meters ASC
-     LIMIT 1;`,
-    [stgUserId, managerId],
-  );
+// // Assigns the nearest accepted driver (within 10 km) to an accepted STG
+// const assignNearestDriver = async (
+//   client: PoolClient,
+//   stgUserId: number,
+//   stgId: number,
+//   managerId: number,
+// ) => {
+//   const nearest = await client.query(
+//     `SELECT d.driver_id, d.user_id,
+//             ST_Distance(u.location, t.location) AS distance_meters
+//      FROM driver d
+//      JOIN users u ON d.user_id = u.user_id
+//      JOIN users t ON t.user_id = $1
+//      WHERE d.doc_verification_status = 'VERIFIED'
+//        AND d.request_status = 'ACCEPTED'
+//        AND d.requested_garden_manager_id = $2
+//        AND ST_DWithin(u.location, t.location, 10000)
+//      ORDER BY distance_meters ASC
+//      LIMIT 1;`,
+//     [stgUserId, managerId],
+//   );
 
-  const driver = nearest.rows[0];
-  if (!driver) return null;
+//   const driver = nearest.rows[0];
+//   if (!driver) return null;
 
-  const inserted = await client.query(
-    `INSERT INTO driver_stg_assignments (driver_id, stg_id, manager_id, distance, status)
-     VALUES ($1, $2, $3, $4, 'ACTIVE')
-     ON CONFLICT (stg_id) WHERE status = 'ACTIVE' DO NOTHING
-     RETURNING *;`,
-    [driver.driver_id, stgId, managerId, driver.distance_meters],
-  );
+//   const inserted = await client.query(
+//     `INSERT INTO driver_stg_assignments (driver_id, stg_id, manager_id, distance, status)
+//      VALUES ($1, $2, $3, $4, 'ACTIVE')
+//      ON CONFLICT (stg_id) WHERE status = 'ACTIVE' DO NOTHING
+//      RETURNING *;`,
+//     [driver.driver_id, stgId, managerId, driver.distance_meters],
+//   );
 
-  return inserted.rows[0]
-    ? { ...inserted.rows[0], driver_user_id: driver.user_id }
-    : null;
-};
+//   return inserted.rows[0]
+//     ? { ...inserted.rows[0], driver_user_id: driver.user_id }
+//     : null;
+// };
 
 const inTransaction = async <T>(
   work: (client: PoolClient) => Promise<T>,
